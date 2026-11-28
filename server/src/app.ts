@@ -29,9 +29,12 @@ app.use(cors({
     'Authorization',
     'X-Staging-Access-Key',
     'X-Staging-Secret',
+    'x-staging-access-key',
+    'x-staging-secret',
     'Cf-Access-Jwt-Assertion',
     'Cf-Access-Authenticated-User-Email',
   ],
+  exposedHeaders: ['Content-Range', 'X-Content-Range', 'X-Staging-Access-Key'],
 }));
 
 // ─── Request Logging ─────────────────────────────────────

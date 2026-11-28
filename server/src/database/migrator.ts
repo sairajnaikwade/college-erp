@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getPool, closePool } from '../config/database';
+import { env } from '../config/environment';
 import { logger } from '../utils/logger';
 
 interface MigrationRecord {
@@ -9,7 +10,30 @@ interface MigrationRecord {
   applied_at: Date;
 }
 
-const MIGRATIONS_DIR = path.resolve(__dirname, 'migrations');
+/**
+ * Locate the migrations directory across source, build output, or current working directories.
+ */
+export function getMigrationsDir(): string {
+  const candidates = [
+    path.resolve(__dirname, 'migrations'),
+    path.resolve(__dirname, '../../src/database/migrations'),
+    path.resolve(__dirname, '../src/database/migrations'),
+    path.resolve(process.cwd(), 'src/database/migrations'),
+    path.resolve(process.cwd(), 'server/src/database/migrations'),
+    path.resolve(process.cwd(), 'dist/database/migrations'),
+    path.resolve(process.cwd(), 'server/dist/database/migrations'),
+  ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new Error(
+    `Migrations directory not found. Checked candidate paths:\n${candidates.join('\n')}`
+  );
+}
 
 async function ensureMigrationTable(): Promise<void> {
   const pool = getPool();
@@ -34,14 +58,10 @@ export async function migrateUp(): Promise<void> {
   await ensureMigrationTable();
   const applied = await getAppliedMigrations();
   const pool = getPool();
-
-  if (!fs.existsSync(MIGRATIONS_DIR)) {
-    logger.warn('Migrations directory does not exist:', MIGRATIONS_DIR);
-    return;
-  }
+  const migrationsDir = getMigrationsDir();
 
   const files = fs
-    .readdirSync(MIGRATIONS_DIR)
+    .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.up.sql'))
     .sort();
 
@@ -51,7 +71,7 @@ export async function migrateUp(): Promise<void> {
     const migrationName = file.replace('.up.sql', '');
     if (!applied.includes(migrationName)) {
       logger.info(`Applying migration: ${migrationName}...`);
-      const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8');
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf-8');
 
       const client = await pool.connect();
       try {
@@ -81,9 +101,17 @@ export async function migrateUp(): Promise<void> {
 }
 
 export async function migrateDown(): Promise<void> {
+  // Prevent catastrophic rollback in production environment
+  if (env.appEnv === 'production' && process.env.ALLOW_PROD_ROLLBACK !== 'true') {
+    throw new Error(
+      'CRITICAL SECURITY SAFEGUARD: Database rollback (migrateDown) is blocked in PRODUCTION environment.'
+    );
+  }
+
   await ensureMigrationTable();
   const applied = await getAppliedMigrations();
   const pool = getPool();
+  const migrationsDir = getMigrationsDir();
 
   if (applied.length === 0) {
     logger.info('No migrations to roll back.');
@@ -92,7 +120,7 @@ export async function migrateDown(): Promise<void> {
 
   const lastMigration = applied[applied.length - 1];
   const downFile = `${lastMigration}.down.sql`;
-  const downFilePath = path.join(MIGRATIONS_DIR, downFile);
+  const downFilePath = path.join(migrationsDir, downFile);
 
   if (!fs.existsSync(downFilePath)) {
     throw new Error(`Down migration file not found: ${downFile}`);
@@ -122,9 +150,10 @@ export async function migrateDown(): Promise<void> {
 export async function migrationStatus(): Promise<void> {
   await ensureMigrationTable();
   const applied = await getAppliedMigrations();
+  const migrationsDir = getMigrationsDir();
 
   const files = fs
-    .readdirSync(MIGRATIONS_DIR)
+    .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.up.sql'))
     .sort();
 

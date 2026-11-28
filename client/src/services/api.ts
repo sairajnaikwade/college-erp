@@ -1,12 +1,73 @@
 import axios from 'axios';
-import type { AxiosInstance, AxiosResponse, AxiosError } from 'axios';
+import type { AxiosInstance, AxiosResponse, AxiosError, InternalAxiosRequestConfig } from 'axios';
 
 /**
- * API client — centralized Axios instance for all backend requests.
- *
- * In development, requests to /api are proxied by Vite to the Express backend.
- * In production, the baseURL should be set to the API server URL.
+ * Retrieve the active staging access key from available sources:
+ * 1. Build-time Vite env: import.meta.env.VITE_STAGING_ACCESS_KEY
+ * 2. URL search parameters: ?staging_key=... or ?key=...
+ * 3. sessionStorage: erp_staging_key
+ * 4. localStorage: erp_staging_key
  */
+export function getStagingAccessKey(): string | null {
+  // 1. Check URL query parameters (useful for direct shared staging links)
+  if (typeof window !== 'undefined' && window.location?.search) {
+    const params = new URLSearchParams(window.location.search);
+    const urlKey = params.get('staging_key') || params.get('key');
+    if (urlKey && urlKey.trim()) {
+      const cleanKey = urlKey.trim().replace(/^["']|["']$/g, '');
+      try {
+        sessionStorage.setItem('erp_staging_key', cleanKey);
+        localStorage.setItem('erp_staging_key', cleanKey);
+      } catch (_e) {
+        // storage disabled or private browsing
+      }
+      return cleanKey;
+    }
+  }
+
+  // 2. Check build-time Vite environment variable
+  const envKey = import.meta.env.VITE_STAGING_ACCESS_KEY as string | undefined;
+  if (envKey && envKey.trim()) {
+    const cleanKey = envKey.trim().replace(/^["']|["']$/g, '');
+    try {
+      sessionStorage.setItem('erp_staging_key', cleanKey);
+      localStorage.setItem('erp_staging_key', cleanKey);
+    } catch (_e) {}
+    return cleanKey;
+  }
+
+  // 3. Check sessionStorage
+  try {
+    const sessionKey = sessionStorage.getItem('erp_staging_key');
+    if (sessionKey && sessionKey.trim()) {
+      return sessionKey.trim().replace(/^["']|["']$/g, '');
+    }
+  } catch (_e) {}
+
+  // 4. Check localStorage
+  try {
+    const localKey = localStorage.getItem('erp_staging_key');
+    if (localKey && localKey.trim()) {
+      return localKey.trim().replace(/^["']|["']$/g, '');
+    }
+  } catch (_e) {}
+
+  return null;
+}
+
+/**
+ * Explicitly save the staging access key to storage and update defaults.
+ */
+export function setStagingAccessKey(key: string): void {
+  const cleanKey = key.trim().replace(/^["']|["']$/g, '');
+  if (cleanKey) {
+    try {
+      sessionStorage.setItem('erp_staging_key', cleanKey);
+      localStorage.setItem('erp_staging_key', cleanKey);
+    } catch (_e) {}
+    apiClient.defaults.headers.common['X-Staging-Access-Key'] = cleanKey;
+  }
+}
 
 const apiClient: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
@@ -17,22 +78,42 @@ const apiClient: AxiosInstance = axios.create({
   withCredentials: true,
 });
 
+// Seed default staging header if key is already available at initialization
+const initialStagingKey = getStagingAccessKey();
+if (initialStagingKey) {
+  apiClient.defaults.headers.common['X-Staging-Access-Key'] = initialStagingKey;
+}
+
 // ─── Request Interceptor ─────────────────────────────────
 apiClient.interceptors.request.use(
-  (config) => {
+  (config: InternalAxiosRequestConfig) => {
+    // 1. Attach JWT Authorization token if present
     const token = sessionStorage.getItem('erp_token');
     if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+      if (config.headers && typeof config.headers.set === 'function') {
+        config.headers.set('Authorization', `Bearer ${token}`);
+      } else {
+        config.headers = config.headers || {};
+        config.headers.Authorization = `Bearer ${token}`;
+      }
     }
 
-    const stagingKey =
-      (import.meta.env.VITE_STAGING_ACCESS_KEY as string | undefined) ||
-      sessionStorage.getItem('erp_staging_key') ||
-      (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('staging_key') : null);
-
+    // 2. Attach Staging Gateway Access Key
+    const stagingKey = getStagingAccessKey();
     if (stagingKey) {
-      config.headers['X-Staging-Access-Key'] = stagingKey;
-      sessionStorage.setItem('erp_staging_key', stagingKey);
+      if (config.headers && typeof config.headers.set === 'function') {
+        config.headers.set('X-Staging-Access-Key', stagingKey);
+      } else {
+        config.headers = config.headers || {};
+        config.headers['X-Staging-Access-Key'] = stagingKey;
+      }
+    }
+
+    // Diagnostic logging for staging environments (never logs key value)
+    if (import.meta.env.DEV || (typeof window !== 'undefined' && window.location.hostname.includes('staging'))) {
+      console.debug(
+        `[API Client] ${config.method?.toUpperCase()} ${config.url} | Staging Key Attached: ${Boolean(stagingKey)}`
+      );
     }
 
     return config;
