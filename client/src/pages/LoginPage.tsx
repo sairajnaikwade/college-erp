@@ -32,11 +32,19 @@ export function LoginPage() {
     };
   }, []);
 
+  const getDashboardRoute = (u: { role: string; email?: string; username?: string }) => {
+    const email = u.email?.trim().toLowerCase();
+    const username = u.username?.trim().toLowerCase();
+    if (email === 'student1@college.edu' || username === 'student1') return '/student1/dashboard';
+    if (email === 'staff1@college.edu' || username === 'staff1') return '/staff1/dashboard';
+    if (email === 'admin1@college.edu' || username === 'admin1') return '/admin1/dashboard';
+    return `/${u.role.toLowerCase()}/dashboard`;
+  };
+
   // If already logged in, redirect to appropriate role portal
   useEffect(() => {
     if (isAuthenticated && user) {
-      const targetRole = user.role.toLowerCase();
-      navigate(`/${targetRole}/dashboard`, { replace: true });
+      navigate(getDashboardRoute(user), { replace: true });
     }
   }, [isAuthenticated, user, navigate]);
 
@@ -70,7 +78,7 @@ export function LoginPage() {
       const transitionDuration = prefersReducedMotion ? 300 : 800;
 
       transitionTimerRef.current = setTimeout(() => {
-        navigate(`/${targetRole}/dashboard`, { replace: true });
+        navigate(getDashboardRoute(authenticatedUser), { replace: true });
       }, transitionDuration);
     } catch (err: any) {
       const serverMessage =

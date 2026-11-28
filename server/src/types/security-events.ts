@@ -129,13 +129,17 @@ export type ActivityEventType =
   | 'CHANGE_ROLE'
   | 'RESET_PASSWORD'
   | 'UNAUTHORIZED_ACCESS_ATTEMPT'
+  | 'UNAUTHORIZED_DASHBOARD_ACCESS'
   | 'UNAUTHORIZED_ATTENDANCE_MODIFICATION'
   | 'UNAUTHORIZED_MARKS_MODIFICATION'
   | 'UNAUTHORIZED_RECORD_ACCESS'
   | 'PRIVILEGE_ESCALATION_ATTEMPT'
   | 'UNAUTHORIZED_FILE_ACCESS'
   | 'UNAUTHORIZED_QUIZ_ACCESS'
-  | 'SUSPICIOUS_SESSION_ACTIVITY';
+  | 'SUSPICIOUS_SESSION_ACTIVITY'
+  | 'STUDENT_ACCESS_STAFF_DASHBOARD'
+  | 'STUDENT_ACCESS_ADMIN_DASHBOARD'
+  | 'STAFF_ACCESS_ADMIN_DASHBOARD';
 
 // ─── Honeypot Event Types ─────────────────────────────────
 export type HoneypotEventType =
@@ -162,6 +166,10 @@ export type ResourceType =
   | 'SUBJECT'
   | 'CLASS'
   | 'ATTENDANCE'
+  | 'ATTENDANCE_RECORD'
+  | 'STUDENT_MARKS'
+  | 'STAFF_DASHBOARD'
+  | 'ADMIN_DASHBOARD'
   | 'ASSIGNMENT'
   | 'SUBMISSION'
   | 'NOTE'
@@ -187,6 +195,7 @@ export type ResourceType =
 // ─── Security Event ──────────────────────────────────────
 export interface SecurityEvent {
   event_id: string;
+  source?: string;
   user_id: string;
   role: UserRole;
   event_type: SecurityEventType;
@@ -196,6 +205,9 @@ export interface SecurityEvent {
   endpoint: string;
   method: string;
   result: EventResult;
+  severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  action?: string;
+  operation?: string;
   original_value?: unknown;
   modified_value?: unknown;
   ip_address?: string;
@@ -203,6 +215,33 @@ export interface SecurityEvent {
   timestamp: string;
   detection_reason?: string;
   is_demo?: boolean;
+  actor?: {
+    user_id: string;
+    email: string;
+    role: string;
+  };
+  target?: {
+    user_id?: string;
+    email?: string;
+    role?: string;
+  };
+  access_context?: {
+    requested_identity?: string;
+    requested_role?: string;
+    resource?: string;
+    operation?: string;
+  };
+  changes?: {
+    field?: string;
+    previous_value?: unknown;
+    new_value?: unknown;
+  };
+  security?: {
+    result: string;
+    severity: string;
+    is_demo: boolean;
+    detection_reason?: string;
+  };
   metadata?: Record<string, unknown>;
 }
 

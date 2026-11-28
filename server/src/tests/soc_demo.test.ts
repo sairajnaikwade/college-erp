@@ -78,6 +78,7 @@ async function runSocDemoTests(): Promise<void> {
 
     const requiredEventTypes: SecurityEventType[] = [
       'UNAUTHORIZED_ACCESS_ATTEMPT',
+      'UNAUTHORIZED_DASHBOARD_ACCESS',
       'UNAUTHORIZED_ATTENDANCE_MODIFICATION',
       'UNAUTHORIZED_MARKS_MODIFICATION',
       'UNAUTHORIZED_RECORD_ACCESS',
@@ -86,6 +87,9 @@ async function runSocDemoTests(): Promise<void> {
       'UNAUTHORIZED_QUIZ_ACCESS',
       'LOGIN_FAILURE',
       'SUSPICIOUS_SESSION_ACTIVITY',
+      'STUDENT_ACCESS_STAFF_DASHBOARD',
+      'STUDENT_ACCESS_ADMIN_DASHBOARD',
+      'STAFF_ACCESS_ADMIN_DASHBOARD',
     ];
 
     for (const evtType of requiredEventTypes) {

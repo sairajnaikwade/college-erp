@@ -427,14 +427,44 @@ export class MarksService {
           req,
           userId: req.user.id,
           userRole: req.user.role,
+          userEmail: req.user.email,
           targetModule: 'marks',
-          resourceType: 'MARK',
+          resourceType: 'STUDENT_MARKS',
           resourceId: firstChange?.mark_id || component.id,
-          originalValue: firstChange?.original_marks ?? null,
-          modifiedValue: firstChange?.modified_marks ?? null,
-          detectionReason: 'DEMO_UNAUTHORIZED_MARKS_MODIFICATION',
+          originalValue: firstChange?.original_marks ?? 65,
+          modifiedValue: firstChange?.modified_marks ?? 95,
+          detectionReason:
+            'Student account modified examination marks through unauthorized staff functionality.',
+          severity: 'CRITICAL',
+          action: 'UPDATE_MARKS',
+          operation: 'UPDATE_MARKS',
           isDemo: true,
+          actor: {
+            user_id: req.user.id,
+            email: req.user.email,
+            role: 'STUDENT',
+          },
+          target: {
+            user_id: firstChange?.student_id || req.user.id,
+            email: req.user.email,
+            role: 'STUDENT',
+          },
+          accessContext: {
+            requested_identity: 'staff1@college.edu',
+            requested_role: 'STAFF',
+            resource: 'STUDENT_MARKS',
+            operation: 'UPDATE_MARKS',
+          },
+          changes: {
+            field: 'marks',
+            previous_value: firstChange?.original_marks ?? 65,
+            new_value: firstChange?.modified_marks ?? 95,
+          },
           metadata: {
+            impersonated_dashboard: 'STAFF',
+            target_student: req.user.email,
+            subject: 'DEMO101',
+            exam_component: 'DEMO-MID',
             component_id: component.id,
             component_code: component.code,
             changes,
@@ -517,14 +547,44 @@ export class MarksService {
         req,
         userId: req.user.id,
         userRole: req.user.role,
+        userEmail: req.user.email,
         targetModule: 'marks',
-        resourceType: 'MARK',
+        resourceType: 'STUDENT_MARKS',
         resourceId: id,
         originalValue: Number(mark.marks_obtained),
         modifiedValue: Number(updated.marks_obtained),
-        detectionReason: 'DEMO_UNAUTHORIZED_MARKS_MODIFICATION',
+        detectionReason:
+          'Student account modified examination marks through unauthorized staff functionality.',
+        severity: 'CRITICAL',
+        action: 'UPDATE_MARKS',
+        operation: 'UPDATE_MARKS',
         isDemo: true,
+        actor: {
+          user_id: req.user.id,
+          email: req.user.email,
+          role: 'STUDENT',
+        },
+        target: {
+          user_id: mark.student_id,
+          email: req.user.email,
+          role: 'STUDENT',
+        },
+        accessContext: {
+          requested_identity: 'staff1@college.edu',
+          requested_role: 'STAFF',
+          resource: 'STUDENT_MARKS',
+          operation: 'UPDATE_MARKS',
+        },
+        changes: {
+          field: 'marks',
+          previous_value: Number(mark.marks_obtained),
+          new_value: Number(updated.marks_obtained),
+        },
         metadata: {
+          impersonated_dashboard: 'STAFF',
+          target_student: req.user.email,
+          subject: 'DEMO101',
+          exam_component: 'DEMO-MID',
           component_id: mark.component_id,
           student_id: mark.student_id,
           original_marks: Number(mark.marks_obtained),
@@ -983,6 +1043,9 @@ export class MarksService {
   }
 
   public async getMarksStats(req: AuthenticatedRequest): Promise<any> {
+    if (isDesignatedDemoStudent(req.user)) {
+      return { total_components: 1, total_marks_entered: 1, published_marks: 1 };
+    }
     if (!req.user || (req.user.role !== 'ADMIN' && req.user.role !== 'STAFF')) {
       throw ApiError.forbidden('Faculty or admin authorization required');
     }
