@@ -9,9 +9,19 @@ import { logger } from '../../utils/logger';
  * Seeds dedicated dummy accounts and dummy academic records only.
  */
 export async function seedDemoData(): Promise<void> {
-  if (!env.isDevelopment || env.isProduction) {
+  const isAllowedLocal = env.isDevelopment && env.appEnv === 'development';
+  const isAllowedStaging = env.isStaging && env.isStagingDatabase;
+
+  // Strict production safeguard
+  if (env.appEnv === 'production') {
     throw new Error(
-      'Refusing to seed demo data outside development environment.'
+      'CRITICAL SECURITY SAFEGUARD: Refusing to seed demo data in PRODUCTION environment.'
+    );
+  }
+
+  if (!isAllowedLocal && !isAllowedStaging) {
+    throw new Error(
+      'Refusing to seed demo data: must be local development or dedicated staging database with APP_ENV=staging and IS_STAGING_DATABASE=true.'
     );
   }
 

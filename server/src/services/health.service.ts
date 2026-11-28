@@ -23,7 +23,7 @@ export async function getHealthStatus(): Promise<HealthStatus> {
   return {
     status: 'ok',
     service: 'college-erp-api',
-    environment: env.nodeEnv,
+    environment: env.appEnv,
     vulnerableDemoMode: env.socVulnerableDemoMode,
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
