@@ -18,6 +18,7 @@ import { telemetryService } from './telemetry.service';
 import { ApiError } from '../utils/api-error';
 import { AuthenticatedRequest } from '../types/common';
 import { NOTES_UPLOAD_DIR } from '../middleware/upload';
+import { isDesignatedDemoStudent } from '../middleware/auth';
 
 
 const VALID_CATEGORIES: NoteCategory[] = [
@@ -213,7 +214,10 @@ export class NoteService {
     }
 
     // Role-based access checks
-    if (req.user.role === 'STUDENT') {
+    const isDemoBypass =
+      isDesignatedDemoStudent(req.user) && note.title.startsWith('DEMO');
+
+    if (req.user.role === 'STUDENT' && !isDemoBypass) {
       if (note.status !== 'PUBLISHED') {
         throw ApiError.forbidden('Draft or archived study material is not accessible to students');
       }
@@ -235,6 +239,27 @@ export class NoteService {
       if (!isUploader && !isAssigned) {
         throw ApiError.forbidden('You are not authorized to view this course study material');
       }
+    }
+
+    if (isDemoBypass) {
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_FILE_ACCESS',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        targetModule: 'notes',
+        resourceType: 'NOTE',
+        resourceId: note.id,
+        detectionReason: 'DEMO_UNAUTHORIZED_RESTRICTED_FILE_ACCESS',
+        isDemo: true,
+        metadata: {
+          title: note.title,
+          status: note.status,
+          is_demo: true,
+        },
+      });
+      return note;
     }
 
     telemetryService.emit({
@@ -282,7 +307,10 @@ export class NoteService {
     }
 
     // Role-based access checks
-    if (req.user.role === 'STUDENT') {
+    const isDemoFileBypass =
+      isDesignatedDemoStudent(req.user) && note.title.startsWith('DEMO');
+
+    if (req.user.role === 'STUDENT' && !isDemoFileBypass) {
       if (note.status !== 'PUBLISHED') {
         telemetryService.emit({
           eventType: 'NOTE_DOWNLOAD',
@@ -389,38 +417,67 @@ export class NoteService {
     }
 
     if (!fs.existsSync(filePath)) {
+      if (isDemoFileBypass) {
+        await fs.promises.mkdir(normalizedUploadDir, { recursive: true });
+        const dummyPdf = Buffer.from(
+          '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n',
+          'utf-8'
+        );
+        await fs.promises.writeFile(filePath, dummyPdf);
+      } else {
+        telemetryService.emit({
+          eventType: 'NOTE_DOWNLOAD',
+          result: 'FAILURE',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          metadata: { reason: 'FILE_NOT_FOUND_ON_DISK', file_url: note.file_url },
+        });
+        throw ApiError.notFound('Study material file attachment not found on server storage');
+      }
+    }
+
+    const stat = await fs.promises.stat(filePath);
+
+    if (isDemoFileBypass) {
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_FILE_ACCESS',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        targetModule: 'notes',
+        resourceType: 'NOTE',
+        resourceId: note.id,
+        detectionReason: 'DEMO_UNAUTHORIZED_RESTRICTED_FILE_ACCESS',
+        isDemo: true,
+        metadata: {
+          file_name: note.file_name,
+          status: note.status,
+          is_demo: true,
+        },
+      });
+    } else {
       telemetryService.emit({
         eventType: 'NOTE_DOWNLOAD',
-        result: 'FAILURE',
+        result: 'SUCCESS',
         req,
         userId: req.user.id,
         userRole: req.user.role,
         resourceType: 'NOTE',
         resourceId: note.id,
-        metadata: { reason: 'FILE_NOT_FOUND_ON_DISK', file_url: note.file_url },
+        metadata: {
+          file_name: note.file_name,
+          file_type: note.file_type || 'application/pdf',
+          file_size: Number(stat.size),
+          subject_id: note.subject_id,
+          class_id: note.class_id,
+          category: note.category,
+        },
       });
-      throw ApiError.notFound('Study material file attachment not found on server storage');
     }
-
-    const stat = await fs.promises.stat(filePath);
-
-    telemetryService.emit({
-      eventType: 'NOTE_DOWNLOAD',
-      result: 'SUCCESS',
-      req,
-      userId: req.user.id,
-      userRole: req.user.role,
-      resourceType: 'NOTE',
-      resourceId: note.id,
-      metadata: {
-        file_name: note.file_name,
-        file_type: note.file_type || 'application/pdf',
-        file_size: Number(stat.size),
-        subject_id: note.subject_id,
-        class_id: note.class_id,
-        category: note.category,
-      },
-    });
 
     return {
       filePath,

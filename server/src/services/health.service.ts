@@ -5,6 +5,7 @@ export interface HealthStatus {
   status: string;
   service: string;
   environment: string;
+  vulnerableDemoMode: boolean;
   timestamp: string;
   uptime: number;
   database: {
@@ -23,6 +24,7 @@ export async function getHealthStatus(): Promise<HealthStatus> {
     status: 'ok',
     service: 'college-erp-api',
     environment: env.nodeEnv,
+    vulnerableDemoMode: env.socVulnerableDemoMode,
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     database: {

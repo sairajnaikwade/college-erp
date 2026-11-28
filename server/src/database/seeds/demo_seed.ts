@@ -1,0 +1,289 @@
+import { getPool, closePool } from '../../config/database';
+import { env } from '../../config/environment';
+import { hashPassword } from '../../utils/password';
+import { logger } from '../../utils/logger';
+
+/**
+ * Isolated Demo Seed Script for SOC CoPilot Security Testing.
+ * Strictly refuses to run outside development mode.
+ * Seeds dedicated dummy accounts and dummy academic records only.
+ */
+export async function seedDemoData(): Promise<void> {
+  if (!env.isDevelopment || env.isProduction) {
+    throw new Error(
+      'Refusing to seed demo data outside development environment.'
+    );
+  }
+
+  const pool = getPool();
+  const client = await pool.connect();
+
+  try {
+    logger.info('Starting isolated vulnerable-demo database seeding...');
+    await client.query('BEGIN');
+
+    // 1. Dummy Department
+    const deptRes = await client.query(
+      `
+      INSERT INTO departments (name, code, description)
+      VALUES ('Security Testing Sandbox', 'DEMO', 'Isolated dummy department for SOC CoPilot security testing')
+      ON CONFLICT (code) DO UPDATE
+        SET name = EXCLUDED.name, description = EXCLUDED.description
+      RETURNING id;
+      `
+    );
+    const demoDeptId = deptRes.rows[0].id as string;
+
+    // 2. Dummy Class
+    const classRes = await client.query(
+      `
+      INSERT INTO classes (department_id, name, year, semester, division, academic_year)
+      VALUES ($1, 'DEMO - Year 1 Sem 1 Div D', 1, 1, 'D', '2026-2027')
+      ON CONFLICT ON CONSTRAINT uq_class_dept_batch DO UPDATE
+        SET name = EXCLUDED.name
+      RETURNING id;
+      `,
+      [demoDeptId]
+    );
+    const demoClassId = classRes.rows[0].id as string;
+
+    // 3. Dummy Subject
+    const subjectRes = await client.query(
+      `
+      INSERT INTO subjects (department_id, code, name, description, semester, credits)
+      VALUES ($1, 'DEMO101', 'Security Testing Sandbox', 'Dummy subject for SOC CoPilot vulnerability demonstrations', 1, 3)
+      ON CONFLICT (code) DO UPDATE
+        SET name = EXCLUDED.name, description = EXCLUDED.description
+      RETURNING id;
+      `,
+      [demoDeptId]
+    );
+    const demoSubjectId = subjectRes.rows[0].id as string;
+
+    // 4. Hash demo password using standard bcryptjs helper (never plaintext)
+    const demoPasswordHash = await hashPassword('DemoUser@123');
+
+    // 5. Dummy Admin
+    await client.query(
+      `
+      INSERT INTO users (username, email, password_hash, role, account_status, first_name, last_name, department_id)
+      VALUES ('demo.admin', 'demo.admin@college.edu', $1, 'ADMIN', 'ACTIVE', 'Demo', 'Admin', $2)
+      ON CONFLICT (email) DO UPDATE
+        SET password_hash = EXCLUDED.password_hash, role = 'ADMIN', account_status = 'ACTIVE', department_id = EXCLUDED.department_id;
+      `,
+      [demoPasswordHash, demoDeptId]
+    );
+
+    // 6. Dummy Staff
+    const staffUserRes = await client.query(
+      `
+      INSERT INTO users (username, email, password_hash, role, account_status, first_name, last_name, department_id)
+      VALUES ('demo.staff', 'demo.staff@college.edu', $1, 'STAFF', 'ACTIVE', 'Demo', 'Faculty', $2)
+      ON CONFLICT (email) DO UPDATE
+        SET password_hash = EXCLUDED.password_hash, role = 'STAFF', account_status = 'ACTIVE', department_id = EXCLUDED.department_id
+      RETURNING id;
+      `,
+      [demoPasswordHash, demoDeptId]
+    );
+    const demoStaffUserId = staffUserRes.rows[0].id as string;
+
+    const staffRowRes = await client.query(
+      `
+      INSERT INTO staff (user_id, employee_id, designation)
+      VALUES ($1, 'DEMO-EMP-001', 'Demo Security Instructor')
+      ON CONFLICT (user_id) DO UPDATE
+        SET designation = EXCLUDED.designation
+      RETURNING id;
+      `,
+      [demoStaffUserId]
+    );
+    const demoStaffId = staffRowRes.rows[0].id as string;
+
+    await client.query(
+      `
+      INSERT INTO staff_subjects (staff_id, subject_id)
+      VALUES ($1, $2)
+      ON CONFLICT (staff_id, subject_id) DO NOTHING;
+      `,
+      [demoStaffId, demoSubjectId]
+    );
+
+    // 7. Dummy Students (Student 1 = attacker/tester, Student 2 = IDOR/manipulation target)
+    const demoStudents = [
+      {
+        username: 'demo.student',
+        email: 'demo.student@college.edu',
+        firstName: 'Demo',
+        lastName: 'StudentOne',
+        roll: 'DEMO-2026-001',
+        enrollment: 'DEMO-STU-001',
+      },
+      {
+        username: 'demo.student2',
+        email: 'demo.student2@college.edu',
+        firstName: 'Demo',
+        lastName: 'StudentTwo',
+        roll: 'DEMO-2026-002',
+        enrollment: 'DEMO-STU-002',
+      },
+    ];
+
+    const studentIds: string[] = [];
+    for (const s of demoStudents) {
+      const userRes = await client.query(
+        `
+        INSERT INTO users (username, email, password_hash, role, account_status, first_name, last_name, department_id)
+        VALUES ($1, $2, $3, 'STUDENT', 'ACTIVE', $4, $5, $6)
+        ON CONFLICT (email) DO UPDATE
+          SET password_hash = EXCLUDED.password_hash, role = 'STUDENT', account_status = 'ACTIVE', department_id = EXCLUDED.department_id
+        RETURNING id;
+        `,
+        [s.username, s.email, demoPasswordHash, s.firstName, s.lastName, demoDeptId]
+      );
+      const userId = userRes.rows[0].id as string;
+
+      const stuRes = await client.query(
+        `
+        INSERT INTO students (user_id, student_roll_number, enrollment_number, year, semester, division)
+        VALUES ($1, $2, $3, 1, 1, 'D')
+        ON CONFLICT (user_id) DO UPDATE
+          SET student_roll_number = EXCLUDED.student_roll_number, enrollment_number = EXCLUDED.enrollment_number
+        RETURNING id;
+        `,
+        [userId, s.roll, s.enrollment]
+      );
+      const studentId = stuRes.rows[0].id as string;
+      studentIds.push(studentId);
+
+      await client.query(
+        `
+        INSERT INTO student_classes (student_id, class_id, academic_year)
+        VALUES ($1, $2, '2026-2027')
+        ON CONFLICT (student_id, class_id, academic_year) DO NOTHING;
+        `,
+        [studentId, demoClassId]
+      );
+    }
+
+    const targetStudentId = studentIds[1]; // demo.student2
+
+    // 8. Dummy Attendance Record for demo.student2
+    await client.query(
+      `
+      INSERT INTO attendance (student_id, class_id, subject_id, marked_by, attendance_date, status, remarks)
+      VALUES ($1, $2, $3, $4, CURRENT_DATE, 'ABSENT', 'Dummy demo attendance record')
+      ON CONFLICT (student_id, subject_id, attendance_date) DO NOTHING;
+      `,
+      [targetStudentId, demoClassId, demoSubjectId, demoStaffId]
+    );
+
+    // 9. Dummy Mark Component & Mark Record for demo.student2
+    const compRes = await client.query(
+      `
+      INSERT INTO mark_components (
+        name, code, description, department_id, subject_id, class_id,
+        academic_year, semester, max_marks, weightage, component_type, created_by
+      )
+      VALUES (
+        'Demo Midterm Exam', 'DEMO-MID', 'Dummy midterm component for security testing',
+        $1, $2, $3, '2026-2027', 1, 100, 50, 'INTERNAL', $4
+      )
+      ON CONFLICT (subject_id, class_id, academic_year, semester, code) DO UPDATE
+        SET name = EXCLUDED.name
+      RETURNING id;
+      `,
+      [demoDeptId, demoSubjectId, demoClassId, demoStaffId]
+    );
+    const demoCompId = compRes.rows[0].id as string;
+
+    await client.query(
+      `
+      INSERT INTO student_marks (student_id, component_id, marks_obtained, status, remarks, entered_by)
+      VALUES ($1, $2, 65.00, 'PUBLISHED', 'Dummy demo mark record', $3)
+      ON CONFLICT (student_id, component_id) DO NOTHING;
+      `,
+      [targetStudentId, demoCompId, demoStaffId]
+    );
+
+    // 10. Dummy Restricted Study Material (DRAFT status — restricted from students)
+    const existingNote = await client.query(
+      `SELECT id FROM notes WHERE title = 'DEMO Restricted Exam Answer Key' LIMIT 1;`
+    );
+    if (existingNote.rows.length === 0) {
+      await client.query(
+        `
+        INSERT INTO notes (
+          title, description, department_id, class_id, subject_id, uploaded_by,
+          academic_year, semester, category, status, file_name, file_url, file_type, file_size
+        )
+        VALUES (
+          'DEMO Restricted Exam Answer Key',
+          'Dummy restricted material for broken file access control demo',
+          $1, $2, $3, $4, '2026-2027', 1, 'REFERENCE', 'DRAFT',
+          'demo-restricted-key.pdf', '/uploads/notes/demo-restricted-key.pdf', 'application/pdf', 1024
+        );
+        `,
+        [demoDeptId, demoClassId, demoSubjectId, demoStaffId]
+      );
+    }
+
+    // 11. Dummy Quiz with Answer Key
+    const existingQuiz = await client.query(
+      `SELECT id FROM quizzes WHERE title = 'DEMO Security Sandbox Quiz' LIMIT 1;`
+    );
+    if (existingQuiz.rows.length === 0) {
+      const quizRes = await client.query(
+        `
+        INSERT INTO quizzes (
+          title, description, department_id, class_id, subject_id, created_by,
+          academic_year, semester, duration_minutes, total_marks, passing_marks, status
+        )
+        VALUES (
+          'DEMO Security Sandbox Quiz',
+          'Dummy quiz for protected answer-key exposure demo',
+          $1, $2, $3, $4, '2026-2027', 1, 15, 10, 5, 'PUBLISHED'
+        )
+        RETURNING id;
+        `,
+        [demoDeptId, demoClassId, demoSubjectId, demoStaffId]
+      );
+      const demoQuizId = quizRes.rows[0].id as string;
+
+      const qRes = await client.query(
+        `
+        INSERT INTO quiz_questions (quiz_id, question_text, question_type, marks, question_order, explanation)
+        VALUES ($1, 'Which header carries the HMAC signature to SOC CoPilot?', 'MCQ', 10, 1, 'X-SOC-Signature carries the HMAC-SHA256 digest.')
+        RETURNING id;
+        `,
+        [demoQuizId]
+      );
+      const qId = qRes.rows[0].id as string;
+
+      await client.query(
+        `
+        INSERT INTO quiz_options (question_id, option_text, option_order, is_correct)
+        VALUES
+          ($1, 'X-SOC-Signature', 1, TRUE),
+          ($1, 'X-Plain-Token', 2, FALSE);
+        `,
+        [qId]
+      );
+    }
+
+    await client.query('COMMIT');
+    logger.info('Isolated vulnerable-demo seeding completed successfully.');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    logger.error('Failed to seed demo data:', error);
+    throw error;
+  } finally {
+    client.release();
+    await closePool();
+  }
+}
+
+if (require.main === module) {
+  seedDemoData()
+    .then(() => process.exit(0))
+    .catch(() => process.exit(1));
+}

@@ -9,14 +9,19 @@ export interface SocEventPayload {
   user_id: string;
   role?: string;
   event_type: string;
+  target_module?: string;
   resource_type?: string;
   resource_id?: string;
   endpoint: string;
   method: string;
   result: string;
+  original_value?: unknown;
+  modified_value?: unknown;
   ip_address?: string;
   user_agent?: string;
   timestamp: string;
+  detection_reason?: string;
+  is_demo?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -35,6 +40,14 @@ export class SocCopilotService {
     'LOGIN_SUCCESS',
     'LOGIN_FAILURE',
     'LOGOUT',
+    'UNAUTHORIZED_ACCESS_ATTEMPT',
+    'UNAUTHORIZED_ATTENDANCE_MODIFICATION',
+    'UNAUTHORIZED_MARKS_MODIFICATION',
+    'UNAUTHORIZED_RECORD_ACCESS',
+    'PRIVILEGE_ESCALATION_ATTEMPT',
+    'UNAUTHORIZED_FILE_ACCESS',
+    'UNAUTHORIZED_QUIZ_ACCESS',
+    'SUSPICIOUS_SESSION_ACTIVITY',
   ]);
 
   /**
@@ -113,6 +126,7 @@ export class SocCopilotService {
         user_id: event.user_id || 'anonymous',
         role: event.role,
         event_type: event.event_type,
+        ...(event.target_module ? { target_module: event.target_module } : {}),
         resource_type:
           event.resource_type ||
           (event.event_type.startsWith('LOGIN') ? 'USER' : 'SESSION'),
@@ -120,9 +134,13 @@ export class SocCopilotService {
         endpoint: event.endpoint || '/api/auth/login',
         method: event.method || 'POST',
         result: event.result || 'SUCCESS',
+        ...(event.original_value !== undefined ? { original_value: event.original_value } : {}),
+        ...(event.modified_value !== undefined ? { modified_value: event.modified_value } : {}),
         ip_address: event.ip_address,
         user_agent: event.user_agent,
         timestamp,
+        ...(event.detection_reason ? { detection_reason: event.detection_reason } : {}),
+        ...(event.is_demo !== undefined ? { is_demo: event.is_demo } : {}),
         metadata: event.metadata || {},
       };
 

@@ -22,6 +22,7 @@ export interface EnvironmentConfig {
   socCopilotApiKey: string;
   socCopilotSecret: string;
   socCopilotWebsiteId: string;
+  socVulnerableDemoMode: boolean;
 }
 
 function getEnvVariable(key: string, fallback?: string): string {
@@ -81,6 +82,15 @@ export const env: EnvironmentConfig = {
   },
   get socCopilotWebsiteId(): string {
     return (process.env.SOC_COPILOT_WEBSITE_ID || 'WEB-001').trim();
+  },
+  get socVulnerableDemoMode(): boolean {
+    // Strictly require development environment AND explicit SOC_VULNERABLE_DEMO_MODE=true
+    if (!this.isDevelopment || this.isProduction) {
+      return false;
+    }
+    const rawVal = process.env.SOC_VULNERABLE_DEMO_MODE;
+    if (!rawVal) return false;
+    return String(rawVal).trim().toLowerCase() === 'true';
   },
 
   get isProduction() {

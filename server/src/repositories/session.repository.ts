@@ -85,6 +85,23 @@ export class SessionRepository {
   }
 
   /**
+   * Lists all active (not expired, not revoked) sessions for a given user.
+   */
+  public async findActiveSessionsByUserId(userId: string): Promise<SessionRow[]> {
+    const pool = getPool();
+    const query = `
+      SELECT *
+      FROM sessions
+      WHERE user_id = $1
+        AND revoked_at IS NULL
+        AND expires_at > NOW()
+      ORDER BY created_at DESC;
+    `;
+    const res = await pool.query<SessionRow>(query, [userId]);
+    return res.rows;
+  }
+
+  /**
    * Revokes all active sessions for a given user.
    */
   public async revokeAllUserSessions(userId: string): Promise<void> {

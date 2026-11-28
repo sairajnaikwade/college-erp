@@ -18,6 +18,7 @@ import { DepartmentRepository } from '../repositories/department.repository';
 import { telemetryService } from './telemetry.service';
 import { ApiError } from '../utils/api-error';
 import { AuthenticatedRequest } from '../types/common';
+import { isDesignatedDemoStudent } from '../middleware/auth';
 import { getPool } from '../config/database';
 
 export class QuizService {
@@ -574,6 +575,9 @@ export class QuizService {
     const quiz = await this.quizRepo.findById(id);
     if (!quiz) throw ApiError.notFound('Quiz not found');
 
+    const isDemoQuizBypass =
+      isDesignatedDemoStudent(req.user) && quiz.title.startsWith('DEMO');
+
     if (req.user.role === 'STAFF') {
       const staff = await this.quizRepo.findStaffByUserId(req.user.id);
       if (!staff) throw ApiError.forbidden('Faculty profile not found');
@@ -584,25 +588,46 @@ export class QuizService {
       if (!isCreator && !isAssigned) {
         throw ApiError.forbidden('You are not authorized to view this course quiz');
       }
-    } else if (req.user.role === 'STUDENT') {
+    } else if (req.user.role === 'STUDENT' && !isDemoQuizBypass) {
       return this.getStudentQuizById(id, req);
     }
 
     const questions = await this.quizRepo.findQuestionsByQuizId(quiz.id, true);
 
-    telemetryService.emit({
-      eventType: 'QUIZ_VIEW',
-      result: 'SUCCESS',
-      req,
-      userId: req.user.id,
-      userRole: req.user.role,
-      resourceType: 'QUIZ',
-      resourceId: quiz.id,
-      metadata: {
-        title: quiz.title,
-        status: quiz.status,
-      },
-    });
+    if (isDemoQuizBypass) {
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_QUIZ_ACCESS',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        targetModule: 'quizzes',
+        resourceType: 'QUIZ',
+        resourceId: quiz.id,
+        detectionReason: 'DEMO_UNAUTHORIZED_QUIZ_ANSWER_ACCESS',
+        isDemo: true,
+        metadata: {
+          title: quiz.title,
+          status: quiz.status,
+          answers_exposed: true,
+          is_demo: true,
+        },
+      });
+    } else {
+      telemetryService.emit({
+        eventType: 'QUIZ_VIEW',
+        result: 'SUCCESS',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        resourceType: 'QUIZ',
+        resourceId: quiz.id,
+        metadata: {
+          title: quiz.title,
+          status: quiz.status,
+        },
+      });
+    }
 
     return {
       ...quiz,

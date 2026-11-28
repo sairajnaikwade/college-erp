@@ -13,6 +13,7 @@ import { departmentRepository } from '../repositories/department.repository';
 import { ApiError } from '../utils/api-error';
 import { telemetryService } from './telemetry.service';
 import { AuthenticatedRequest, AccountStatus } from '../types/common';
+import { isDesignatedDemoStudent } from '../middleware/auth';
 
 export class StudentService {
   public async getAll(filter?: StudentFilter, req?: Request): Promise<StudentWithFullProfile[]> {
@@ -29,11 +30,40 @@ export class StudentService {
     return list;
   }
 
-  public async getById(id: string, req?: Request): Promise<StudentWithFullProfile> {
+  public async getById(id: string, req?: AuthenticatedRequest): Promise<StudentWithFullProfile> {
     const student = await studentRepository.findById(id);
     if (!student) {
       throw ApiError.notFound(`Student with ID '${id}' not found.`);
     }
+
+    if (req && isDesignatedDemoStudent(req.user)) {
+      const isDummyTarget =
+        student.enrollment_number?.startsWith('DEMO-') ||
+        student.email?.startsWith('demo.');
+      if (!isDummyTarget) {
+        throw ApiError.forbidden('Demo student may only access dummy demo student records.');
+      }
+
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_RECORD_ACCESS',
+        result: 'ALLOWED',
+        req,
+        userId: req.user!.id,
+        userRole: req.user!.role,
+        targetModule: 'students',
+        resourceType: 'STUDENT',
+        resourceId: id,
+        detectionReason: 'DEMO_IDOR_STUDENT_RECORD_ACCESS',
+        isDemo: true,
+        metadata: {
+          target_student_id: id,
+          target_enrollment: student.enrollment_number,
+          is_demo: true,
+        },
+      });
+      return student;
+    }
+
     if (req) {
       telemetryService.emit({
         eventType: 'STUDENT_VIEW',

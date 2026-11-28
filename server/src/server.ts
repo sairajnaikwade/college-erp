@@ -10,6 +10,16 @@ const server = app.listen(PORT, () => {
   logger.info(`Environment: ${env.nodeEnv}`);
   logger.info(`Port: ${PORT}`);
   logger.info(`Health check: http://localhost:${PORT}/api/health`);
+
+  if (env.socVulnerableDemoMode) {
+    logger.warn(
+      '⚠️  SOC_VULNERABLE_DEMO_MODE IS ACTIVE (DEVELOPMENT ONLY) — INTENTIONALLY VULNERABLE SECURITY TESTING ENVIRONMENT'
+    );
+  } else if (process.env.SOC_VULNERABLE_DEMO_MODE?.trim().toLowerCase() === 'true') {
+    logger.warn(
+      'SOC_VULNERABLE_DEMO_MODE=true was ignored because NODE_ENV is not development.'
+    );
+  }
 });
 
 // ─── Graceful Shutdown ───────────────────────────────────

@@ -9,7 +9,7 @@
 export type UserRole = 'STUDENT' | 'STAFF' | 'ADMIN';
 
 // ─── Event Result ─────────────────────────────────────────
-export type EventResult = 'SUCCESS' | 'FAILURE' | 'DENIED';
+export type EventResult = 'SUCCESS' | 'FAILURE' | 'DENIED' | 'ALLOWED';
 
 // ─── Authentication Event Types ───────────────────────────
 export type AuthEventType =
@@ -128,7 +128,14 @@ export type ActivityEventType =
   | 'USER_ENABLE'
   | 'CHANGE_ROLE'
   | 'RESET_PASSWORD'
-  | 'UNAUTHORIZED_ACCESS_ATTEMPT';
+  | 'UNAUTHORIZED_ACCESS_ATTEMPT'
+  | 'UNAUTHORIZED_ATTENDANCE_MODIFICATION'
+  | 'UNAUTHORIZED_MARKS_MODIFICATION'
+  | 'UNAUTHORIZED_RECORD_ACCESS'
+  | 'PRIVILEGE_ESCALATION_ATTEMPT'
+  | 'UNAUTHORIZED_FILE_ACCESS'
+  | 'UNAUTHORIZED_QUIZ_ACCESS'
+  | 'SUSPICIOUS_SESSION_ACTIVITY';
 
 // ─── Honeypot Event Types ─────────────────────────────────
 export type HoneypotEventType =
@@ -183,14 +190,19 @@ export interface SecurityEvent {
   user_id: string;
   role: UserRole;
   event_type: SecurityEventType;
+  target_module?: string;
   resource_type?: ResourceType;
   resource_id?: string;
   endpoint: string;
   method: string;
   result: EventResult;
+  original_value?: unknown;
+  modified_value?: unknown;
   ip_address?: string;
   user_agent?: string;
   timestamp: string;
+  detection_reason?: string;
+  is_demo?: boolean;
   metadata?: Record<string, unknown>;
 }
 
