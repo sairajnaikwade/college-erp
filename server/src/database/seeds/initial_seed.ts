@@ -1,8 +1,15 @@
 import { getPool, closePool } from '../../config/database';
+import { env } from '../../config/environment';
 import { hashPassword } from '../../utils/password';
 import { logger } from '../../utils/logger';
 
 export async function seedDatabase(): Promise<void> {
+  if (env.appEnv === 'production') {
+    throw new Error(
+      'CRITICAL SECURITY SAFEGUARD: Refusing to run initial seed in PRODUCTION environment.'
+    );
+  }
+
   const pool = getPool();
   const client = await pool.connect();
 

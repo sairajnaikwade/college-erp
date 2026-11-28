@@ -122,6 +122,7 @@ async function runStagingSecurityTests() {
 
     // With Staging Secret Key Header
     const fakeReqAllowed = {
+      method: 'GET',
       path: '/api/timetable/staff',
       headers: { 'x-staging-access-key': 'staging-super-secret-key-2026' },
       query: {},
@@ -133,6 +134,45 @@ async function runStagingSecurityTests() {
       }
     });
     assert.strictEqual(allowed, true, 'FAIL: Request with valid X-Staging-Access-Key must be allowed');
+
+    // With quotes around key
+    let allowedWithQuotes = false;
+    const fakeReqQuotes = {
+      method: 'POST',
+      path: '/api/auth/login',
+      headers: { 'x-staging-access-key': '"staging-super-secret-key-2026"' },
+      query: {},
+    } as unknown as Request;
+    stagingAccessGuard(fakeReqQuotes, fakeRes, (err?: any) => {
+      if (!err) allowedWithQuotes = true;
+    });
+    assert.strictEqual(allowedWithQuotes, true, 'FAIL: Key with surrounding quotes must be accepted');
+
+    // With OPTIONS method (CORS preflight)
+    let optionsAllowed = false;
+    const fakeReqOptions = {
+      method: 'OPTIONS',
+      path: '/api/auth/login',
+      headers: {},
+      query: {},
+    } as unknown as Request;
+    stagingAccessGuard(fakeReqOptions, fakeRes, (err?: any) => {
+      if (!err) optionsAllowed = true;
+    });
+    assert.strictEqual(optionsAllowed, true, 'FAIL: OPTIONS preflight must bypass staging guard');
+
+    // With staging_key in query
+    let queryAllowed = false;
+    const fakeReqQuery = {
+      method: 'GET',
+      path: '/api/overview',
+      headers: {},
+      query: { staging_key: 'staging-super-secret-key-2026' },
+    } as unknown as Request;
+    stagingAccessGuard(fakeReqQuery, fakeRes, (err?: any) => {
+      if (!err) queryAllowed = true;
+    });
+    assert.strictEqual(queryAllowed, true, 'FAIL: staging_key in query must be accepted');
     console.log('  [PASS] stagingAccessGuard enforces access secret and rejects unauthenticated requests\n');
 
     // ─── Test 7: Local Development Behavior Is Fully Preserved ─
@@ -146,6 +186,42 @@ async function runStagingSecurityTests() {
     assert.strictEqual(env.isDevelopment, true, 'FAIL: isDevelopment must be true');
     assert.strictEqual(env.socVulnerableDemoMode, true, 'FAIL: Local demo mode must be true');
     console.log('  [PASS] Local development demo mode is 100% preserved\n');
+
+    // ─── Test 8: Migration & Seed Production Safeguards ───────
+    console.log('[TEST 8] Database migration & seed production safeguards');
+    process.env.NODE_ENV = 'production';
+    process.env.APP_ENV = 'production';
+
+    const { getMigrationsDir, migrateDown } = await import('../database/migrator');
+    const { seedDatabase } = await import('../database/seeds/initial_seed');
+
+    // 1. Migrations directory must resolve successfully
+    const dir = getMigrationsDir();
+    assert.ok(dir && dir.length > 0, 'FAIL: Migrations directory must resolve');
+
+    // 2. Initial seed must throw in production
+    let initialSeedThrew = false;
+    try {
+      await seedDatabase();
+    } catch (err: any) {
+      if (err.message.includes('Refusing to run initial seed in PRODUCTION')) {
+        initialSeedThrew = true;
+      }
+    }
+    assert.strictEqual(initialSeedThrew, true, 'FAIL: seedDatabase must refuse in production');
+
+    // 3. migrateDown must throw in production without override
+    let migrateDownThrew = false;
+    try {
+      delete process.env.ALLOW_PROD_ROLLBACK;
+      await migrateDown();
+    } catch (err: any) {
+      if (err.message.includes('Database rollback (migrateDown) is blocked in PRODUCTION')) {
+        migrateDownThrew = true;
+      }
+    }
+    assert.strictEqual(migrateDownThrew, true, 'FAIL: migrateDown must refuse in production');
+    console.log('  [PASS] Migration and seeding scripts refuse to run on production database\n');
 
     console.log('========================================================');
     console.log('  ALL STAGING & PRODUCTION SECURITY INVARIANTS PASSED!  ');
