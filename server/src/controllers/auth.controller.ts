@@ -85,6 +85,27 @@ export class AuthController {
       next(error);
     }
   }
+
+  /**
+   * PATCH /api/auth/role
+   */
+  public async attemptRoleChange(
+    req: AuthenticatedRequest,
+    _res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const { userId: targetUserId, role, newRole } = req.body || {};
+      const requestedRole = String(newRole || role || 'ADMIN').toUpperCase();
+      await authService.attemptRoleChange({
+        targetUserId,
+        newRole: requestedRole,
+        req,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 export const authController = new AuthController();

@@ -193,6 +193,31 @@ export class AuthService {
       },
     });
 
+    // Demo Mode: Detect multiple concurrent active sessions for demo accounts
+    if (env.socVulnerableDemoMode && user.email.startsWith('demo.')) {
+      const activeSessions = await sessionRepository.findActiveSessionsByUserId(user.id);
+      if (activeSessions.length > 1) {
+        telemetryService.emit({
+          eventType: 'SUSPICIOUS_SESSION_ACTIVITY',
+          result: 'ALLOWED',
+          req,
+          userId: user.id,
+          userRole: user.role,
+          targetModule: 'auth',
+          resourceType: 'SESSION',
+          resourceId: session.id,
+          detectionReason: 'DEMO_CONCURRENT_ACTIVE_SESSIONS',
+          isDemo: true,
+          metadata: {
+            active_session_count: activeSessions.length,
+            session_ids: activeSessions.map((s) => s.id),
+            ip_addresses: [...new Set(activeSessions.map((s) => s.ip_address).filter(Boolean))],
+            is_demo: true,
+          },
+        });
+      }
+    }
+
     // Retrieve full profile data
     const userProfile = await userRepository.findWithProfileById(user.id);
     if (!userProfile) {
@@ -241,6 +266,48 @@ export class AuthService {
       throw ApiError.notFound('User not found.');
     }
     return userProfile;
+  }
+
+  /**
+   * Controlled role-change attempt endpoint for privilege escalation demonstration.
+   * Always denies unauthorized role changes and emits PRIVILEGE_ESCALATION_ATTEMPT.
+   */
+  public async attemptRoleChange(params: {
+    targetUserId?: string;
+    newRole: string;
+    req: Request & { user?: { id: string; role: 'STUDENT' | 'STAFF' | 'ADMIN'; email: string } };
+  }): Promise<never> {
+    const { targetUserId, newRole, req } = params;
+    const actor = req.user;
+    if (!actor) {
+      throw ApiError.unauthorized('Authentication required.');
+    }
+
+    const isDemoActor =
+      env.socVulnerableDemoMode && actor.email.startsWith('demo.');
+
+    telemetryService.emit({
+      eventType: 'PRIVILEGE_ESCALATION_ATTEMPT',
+      result: 'DENIED',
+      req,
+      userId: actor.id,
+      userRole: actor.role,
+      targetModule: 'auth',
+      resourceType: 'USER',
+      resourceId: targetUserId || actor.id,
+      originalValue: actor.role,
+      modifiedValue: newRole,
+      detectionReason: 'DEMO_UNAUTHORIZED_ROLE_CHANGE_ATTEMPT',
+      isDemo: isDemoActor || undefined,
+      metadata: {
+        requested_role: newRole,
+        target_user_id: targetUserId || actor.id,
+        httpStatus: 403,
+        ...(isDemoActor ? { is_demo: true } : {}),
+      },
+    });
+
+    throw ApiError.forbidden('Forbidden: Privilege escalation attempt denied.');
   }
 }
 

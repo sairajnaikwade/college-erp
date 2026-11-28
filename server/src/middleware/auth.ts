@@ -98,6 +98,19 @@ export async function authenticate(
 }
 
 /**
+ * Returns true only when isolated development demo mode is active and the
+ * authenticated user is the designated demo Student account.
+ */
+export function isDesignatedDemoStudent(user?: AuthenticatedRequest['user']): boolean {
+  return (
+    env.socVulnerableDemoMode &&
+    Boolean(user) &&
+    user!.role === 'STUDENT' &&
+    (user!.email === 'demo.student@college.edu' || user!.username === 'demo.student')
+  );
+}
+
+/**
  * Authorization middleware factory — Role-Based Access Control (RBAC).
  */
 export function authorize(...allowedRoles: UserRole[]) {
@@ -107,18 +120,70 @@ export function authorize(...allowedRoles: UserRole[]) {
     }
 
     if (!allowedRoles.includes(req.user.role)) {
+      const normalizedPath = req.originalUrl.split('?')[0];
+      const isAdminOverviewDemoBypass =
+        isDesignatedDemoStudent(req.user) &&
+        (normalizedPath === '/api/admin/overview' || req.baseUrl === '/api/admin');
+
+      if (isAdminOverviewDemoBypass) {
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
+          result: 'ALLOWED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          targetModule: 'admin',
+          resourceType: 'USER',
+          detectionReason: 'DEMO_BROKEN_ACCESS_CONTROL_ADMIN_OVERVIEW',
+          isDemo: true,
+          metadata: {
+            path: req.originalUrl,
+            method: req.method,
+            requiredRoles: allowedRoles,
+            userRole: req.user.role,
+            actionAttempted: 'VIEW_ADMIN_OVERVIEW',
+            httpStatus: 200,
+            is_demo: true,
+          },
+        });
+        return next();
+      }
+
+      const isAttendanceDemoBypass =
+        isDesignatedDemoStudent(req.user) &&
+        req.baseUrl === '/api/attendance' &&
+        (req.method === 'GET' || req.method === 'POST' || req.method === 'PUT');
+
+      const isMarksDemoBypass =
+        isDesignatedDemoStudent(req.user) &&
+        req.baseUrl === '/api/marks' &&
+        (req.method === 'GET' || req.method === 'POST' || req.method === 'PUT');
+
+      const isStudentIdorDemoBypass =
+        isDesignatedDemoStudent(req.user) &&
+        req.baseUrl === '/api/students' &&
+        req.method === 'GET' &&
+        Boolean(req.params.id);
+
+      if (isAttendanceDemoBypass || isMarksDemoBypass || isStudentIdorDemoBypass) {
+        return next();
+      }
+
       telemetryService.emit({
         eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
         result: 'DENIED',
         req,
         userId: req.user.id,
         userRole: req.user.role,
+        targetModule: req.baseUrl?.replace(/^\/api\//, '') || 'unknown',
         resourceType: 'USER',
+        detectionReason: 'RBAC_INSUFFICIENT_ROLE',
         metadata: {
           path: req.originalUrl,
           method: req.method,
           requiredRoles: allowedRoles,
           userRole: req.user.role,
+          httpStatus: 403,
         },
       });
 

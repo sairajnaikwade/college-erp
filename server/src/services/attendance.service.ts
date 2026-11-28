@@ -13,6 +13,8 @@ import { ClassRepository } from '../repositories/class.repository';
 import { StudentRepository } from '../repositories/student.repository';
 import { StaffRepository } from '../repositories/staff.repository';
 import { telemetryService } from './telemetry.service';
+import { getPool } from '../config/database';
+import { isDesignatedDemoStudent } from '../middleware/auth';
 import { ApiError } from '../utils/api-error';
 import { AuthenticatedRequest } from '../types/common';
 
@@ -117,7 +119,9 @@ export class AttendanceService {
         }
       }
     } else if (req.user.role !== 'ADMIN') {
-      throw ApiError.forbidden('Unauthorized to view class attendance register');
+      if (!(isDesignatedDemoStudent(req.user) && cls.name.startsWith('DEMO'))) {
+        throw ApiError.forbidden('Unauthorized to view class attendance register');
+      }
     }
 
     const rows = await this.attendanceRepo.findClassAttendance(classId, filters);
@@ -191,7 +195,9 @@ export class AttendanceService {
       throw ApiError.unauthorized('Authentication required');
     }
 
-    if (req.user.role === 'STUDENT') {
+    const isDemoBypass = isDesignatedDemoStudent(req.user);
+
+    if (req.user.role === 'STUDENT' && !isDemoBypass) {
       throw ApiError.forbidden('Students cannot record or modify attendance');
     }
 
@@ -209,6 +215,10 @@ export class AttendanceService {
     const sub = await this.subjectRepo.findById(input.subject_id);
     if (!sub) {
       throw ApiError.notFound('Selected course / subject does not exist');
+    }
+
+    if (isDemoBypass && sub.code !== 'DEMO101') {
+      throw ApiError.forbidden('Demo student may only modify dummy DEMO101 attendance records');
     }
 
     // Validate date format (YYYY-MM-DD)
@@ -263,7 +273,53 @@ export class AttendanceService {
       });
     }
 
+    // Capture original statuses before bulk upsert when in demo bypass
+    const previousStatuses = new Map<string, string>();
+    if (isDemoBypass && preparedRecords.length > 0) {
+      const pool = getPool();
+      const existingRes = await pool.query<{ student_id: string; status: string }>(
+        `SELECT student_id, status FROM attendance WHERE subject_id = $1 AND attendance_date = $2`,
+        [input.subject_id, input.attendance_date]
+      );
+      existingRes.rows.forEach((r) => previousStatuses.set(r.student_id, r.status));
+    }
+
     const saved = await this.attendanceRepo.createBulk(preparedRecords);
+
+    if (isDemoBypass) {
+      const changes = saved.map((rec) => ({
+        attendance_id: rec.id,
+        student_id: rec.student_id,
+        original_status: previousStatuses.get(rec.student_id) || 'NOT_MARKED',
+        modified_status: rec.status,
+      }));
+      const firstChange = changes[0];
+
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_ATTENDANCE_MODIFICATION',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        targetModule: 'attendance',
+        resourceType: 'ATTENDANCE',
+        resourceId: firstChange?.attendance_id || input.class_id,
+        originalValue: firstChange?.original_status ?? 'NOT_MARKED',
+        modifiedValue: firstChange?.modified_status ?? null,
+        detectionReason: 'DEMO_UNAUTHORIZED_ATTENDANCE_MODIFICATION',
+        isDemo: true,
+        metadata: {
+          class_id: input.class_id,
+          subject_id: input.subject_id,
+          date: input.attendance_date,
+          changes,
+          total_records: saved.length,
+          is_demo: true,
+        },
+      });
+
+      return saved;
+    }
 
     telemetryService.emit({
       eventType: 'ATTENDANCE_MARK',
@@ -297,13 +353,22 @@ export class AttendanceService {
       throw ApiError.unauthorized('Authentication required');
     }
 
-    if (req.user.role === 'STUDENT') {
+    const isDemoBypass = isDesignatedDemoStudent(req.user);
+
+    if (req.user.role === 'STUDENT' && !isDemoBypass) {
       throw ApiError.forbidden('Students cannot modify attendance records');
     }
 
     const existing = await this.attendanceRepo.findById(attendanceId);
     if (!existing) {
       throw ApiError.notFound('Attendance record not found');
+    }
+
+    if (isDemoBypass) {
+      const sub = await this.subjectRepo.findById(existing.subject_id);
+      if (!sub || sub.code !== 'DEMO101') {
+        throw ApiError.forbidden('Demo student may only modify dummy DEMO101 attendance records');
+      }
     }
 
     if (req.user.role === 'STAFF') {
@@ -324,6 +389,31 @@ export class AttendanceService {
     const updated = await this.attendanceRepo.update(attendanceId, data);
     if (!updated) {
       throw ApiError.internal('Failed to update attendance record');
+    }
+
+    if (isDemoBypass) {
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_ATTENDANCE_MODIFICATION',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        targetModule: 'attendance',
+        resourceType: 'ATTENDANCE',
+        resourceId: attendanceId,
+        originalValue: existing.status,
+        modifiedValue: updated.status,
+        detectionReason: 'DEMO_UNAUTHORIZED_ATTENDANCE_MODIFICATION',
+        isDemo: true,
+        metadata: {
+          attendance_id: attendanceId,
+          student_id: existing.student_id,
+          original_status: existing.status,
+          modified_status: updated.status,
+          is_demo: true,
+        },
+      });
+      return updated;
     }
 
     telemetryService.emit({

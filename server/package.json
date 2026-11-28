@@ -11,6 +11,7 @@
     "migrate:down": "tsx src/database/migrator.ts down",
     "migrate:status": "tsx src/database/migrator.ts status",
     "db:seed": "tsx src/database/seeds/initial_seed.ts",
+    "db:seed:demo": "tsx src/database/seeds/demo_seed.ts",
     "test": "tsx src/tests/academic.test.ts && tsx src/tests/notice.test.ts && tsx src/tests/timetable.test.ts && tsx src/tests/attendance.test.ts && tsx src/tests/assignment.test.ts && tsx src/tests/note.test.ts && tsx src/tests/quiz.test.ts && tsx src/tests/marks.test.ts && tsx src/tests/reports.test.ts",
     "test:academic": "tsx src/tests/academic.test.ts",
     "test:notices": "tsx src/tests/notice.test.ts",
@@ -20,7 +21,8 @@
     "test:notes": "tsx src/tests/note.test.ts",
     "test:quiz": "tsx src/tests/quiz.test.ts",
     "test:marks": "tsx src/tests/marks.test.ts",
-    "test:reports": "tsx src/tests/reports.test.ts"
+    "test:reports": "tsx src/tests/reports.test.ts",
+    "test:soc-demo": "tsx src/tests/soc_demo.test.ts"
   },
   "dependencies": {
     "@types/bcryptjs": "^2.4.6",

@@ -6,6 +6,7 @@ import { ApiError } from '../utils/api-error';
 import { AuthenticatedRequest } from '../types/common';
 import { telemetryService } from './telemetry.service';
 import { getPool } from '../config/database';
+import { isDesignatedDemoStudent } from '../middleware/auth';
 
 export interface GradeEvaluation {
   grade: string;
@@ -247,12 +248,18 @@ export class MarksService {
   }
 
   public async getComponentStudents(componentId: string, req: AuthenticatedRequest): Promise<any> {
-    if (!req.user || (req.user.role !== 'STAFF' && req.user.role !== 'ADMIN')) {
+    const isDemoBypass = isDesignatedDemoStudent(req.user);
+
+    if (!req.user || (req.user.role !== 'STAFF' && req.user.role !== 'ADMIN' && !isDemoBypass)) {
       throw ApiError.forbidden('Faculty or administrator authorization required');
     }
 
     const component = await this.marksRepo.findComponentById(componentId);
     if (!component) throw ApiError.notFound('Mark component not found');
+
+    if (isDemoBypass && component.code !== 'DEMO-MID') {
+      throw ApiError.forbidden('Demo student may only access dummy DEMO-MID mark component');
+    }
 
     if (req.user.role === 'STAFF') {
       const staff = await this.marksRepo.findStaffByUserId(req.user.id);
@@ -308,12 +315,18 @@ export class MarksService {
     },
     req: AuthenticatedRequest
   ): Promise<any> {
-    if (!req.user || (req.user.role !== 'STAFF' && req.user.role !== 'ADMIN')) {
+    const isDemoBypass = isDesignatedDemoStudent(req.user);
+
+    if (!req.user || (req.user.role !== 'STAFF' && req.user.role !== 'ADMIN' && !isDemoBypass)) {
       throw ApiError.forbidden('Only faculty and administrators can enter marks');
     }
 
     const component = await this.marksRepo.findComponentById(payload.component_id);
     if (!component) throw ApiError.notFound('Mark component not found');
+
+    if (isDemoBypass && component.code !== 'DEMO-MID') {
+      throw ApiError.forbidden('Demo student may only modify dummy DEMO-MID marks');
+    }
 
     let staffId: string;
     if (req.user.role === 'STAFF') {
@@ -349,6 +362,12 @@ export class MarksService {
     try {
       await client.query('BEGIN');
       const results = [];
+      const changes: Array<{
+        mark_id: string;
+        student_id: string;
+        original_marks: number | null;
+        modified_marks: number;
+      }> = [];
 
       for (const entry of entriesToProcess) {
         if (entry.marks_obtained < 0) {
@@ -366,6 +385,17 @@ export class MarksService {
           throw ApiError.badRequest(`Student does not belong to component class`);
         }
 
+        let previousMarks: number | null = null;
+        if (isDemoBypass) {
+          const prevRes = await client.query<{ marks_obtained: string }>(
+            `SELECT marks_obtained FROM student_marks WHERE student_id = $1 AND component_id = $2 LIMIT 1`,
+            [entry.student_id, component.id]
+          );
+          if (prevRes.rows[0]) {
+            previousMarks = Number(prevRes.rows[0].marks_obtained);
+          }
+        }
+
         const saved = await this.marksRepo.upsertStudentMark({
           student_id: entry.student_id,
           component_id: component.id,
@@ -377,22 +407,55 @@ export class MarksService {
         }, client);
 
         results.push(saved);
+        if (isDemoBypass) {
+          changes.push({
+            mark_id: saved.id,
+            student_id: entry.student_id,
+            original_marks: previousMarks,
+            modified_marks: Number(saved.marks_obtained),
+          });
+        }
       }
 
       await client.query('COMMIT');
 
-      telemetryService.emit({
-        eventType: 'MARK_CREATE',
-        result: 'SUCCESS',
-        req,
-        userId: req.user.id,
-        userRole: req.user.role,
-        resourceType: 'MARK',
-        metadata: {
-          component_id: component.id,
-          count: results.length,
-        },
-      });
+      if (isDemoBypass) {
+        const firstChange = changes[0];
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_MARKS_MODIFICATION',
+          result: 'ALLOWED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          targetModule: 'marks',
+          resourceType: 'MARK',
+          resourceId: firstChange?.mark_id || component.id,
+          originalValue: firstChange?.original_marks ?? null,
+          modifiedValue: firstChange?.modified_marks ?? null,
+          detectionReason: 'DEMO_UNAUTHORIZED_MARKS_MODIFICATION',
+          isDemo: true,
+          metadata: {
+            component_id: component.id,
+            component_code: component.code,
+            changes,
+            count: results.length,
+            is_demo: true,
+          },
+        });
+      } else {
+        telemetryService.emit({
+          eventType: 'MARK_CREATE',
+          result: 'SUCCESS',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'MARK',
+          metadata: {
+            component_id: component.id,
+            count: results.length,
+          },
+        });
+      }
 
       return payload.entries ? results : results[0];
     } catch (error) {
@@ -408,12 +471,21 @@ export class MarksService {
     payload: { marks_obtained?: number; remarks?: string | null; status?: MarkStatus },
     req: AuthenticatedRequest
   ): Promise<any> {
-    if (!req.user || (req.user.role !== 'STAFF' && req.user.role !== 'ADMIN')) {
+    const isDemoBypass = isDesignatedDemoStudent(req.user);
+
+    if (!req.user || (req.user.role !== 'STAFF' && req.user.role !== 'ADMIN' && !isDemoBypass)) {
       throw ApiError.forbidden('Only faculty and administrators can update marks');
     }
 
     const mark = await this.marksRepo.findMarkById(id);
     if (!mark) throw ApiError.notFound('Student mark record not found');
+
+    if (isDemoBypass) {
+      const component = await this.marksRepo.findComponentById(mark.component_id);
+      if (!component || component.code !== 'DEMO-MID') {
+        throw ApiError.forbidden('Demo student may only modify dummy DEMO-MID marks');
+      }
+    }
 
     if (req.user.role === 'STAFF') {
       const staff = await this.marksRepo.findStaffByUserId(req.user.id);
@@ -434,6 +506,34 @@ export class MarksService {
     }
 
     const updated = await this.marksRepo.updateMark(id, payload);
+    if (!updated) {
+      throw ApiError.internal('Failed to update mark record');
+    }
+
+    if (isDemoBypass) {
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_MARKS_MODIFICATION',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        targetModule: 'marks',
+        resourceType: 'MARK',
+        resourceId: id,
+        originalValue: Number(mark.marks_obtained),
+        modifiedValue: Number(updated.marks_obtained),
+        detectionReason: 'DEMO_UNAUTHORIZED_MARKS_MODIFICATION',
+        isDemo: true,
+        metadata: {
+          component_id: mark.component_id,
+          student_id: mark.student_id,
+          original_marks: Number(mark.marks_obtained),
+          modified_marks: Number(updated.marks_obtained),
+          is_demo: true,
+        },
+      });
+      return updated;
+    }
 
     telemetryService.emit({
       eventType: 'MARK_UPDATE',

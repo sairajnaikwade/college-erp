@@ -8,3 +8,4 @@ export { TopNav } from './TopNav';
 export { PageHeader } from './PageHeader';
 export { UserIdentityBar } from './UserIdentityBar';
 export { SupportModal } from './SupportModal';
+export { DemoModeBanner } from './DemoModeBanner';
