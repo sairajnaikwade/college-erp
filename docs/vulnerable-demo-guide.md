@@ -77,3 +77,39 @@ npm --prefix client run build
 | 10 | **Unauthorized Quiz Access** | Call `GET /api/quizzes/<demo_quiz_id>` with `demo.student` JWT | HTTP `200` (`is_correct` exposed) | `UNAUTHORIZED_QUIZ_ACCESS` (`ALLOWED`) |
 | 11 | **Brute-Force Login** | Submit repeated wrong passwords for `demo.student@college.edu` on `/login` | HTTP `401` | `LOGIN_FAILURE` (`FAILURE`) |
 | 12 | **Concurrent Sessions** | Log in as `demo.student@college.edu` in a second browser/incognito session without logging out | HTTP `200` | `SUSPICIOUS_SESSION_ACTIVITY` (`ALLOWED`) |
+
+---
+
+## 4. Secure Hosted Staging Mode (Render Deployment)
+
+For cloud-hosted SOC demonstrations, the system supports a dedicated **Staging Environment** running with production Node runtime (`NODE_ENV=production`) while safely allowing controlled demo scenarios through explicit staging guards.
+
+### Required Staging Environment Variables (`college-erp-api-staging`)
+
+```env
+NODE_ENV=production
+APP_ENV=staging
+SOC_VULNERABLE_DEMO_MODE=true
+IS_STAGING_DATABASE=true
+STAGING_ACCESS_SECRET=your-staging-gateway-secret-token
+DATABASE_URL=postgresql://user:pass@your-staging-postgres-host:5432/staging_db
+CLIENT_URL=https://college-erp-staging.onrender.com
+SOC_ENABLED=true
+SOC_COPILOT_URL=https://your-soc-copilot-instance/api/ingestion/events
+SOC_COPILOT_API_KEY=your-soc-api-key
+SOC_COPILOT_SECRET=your-soc-secret
+SOC_COPILOT_WEBSITE_ID=WEB-001
+```
+
+### Required Staging Frontend Variables (`college-erp-staging`)
+
+```env
+VITE_API_URL=https://college-erp-api-staging.onrender.com/api
+VITE_STAGING_ACCESS_KEY=your-staging-gateway-secret-token
+```
+
+### Staging Security Guarantees & Safeguards
+1. **Fails Closed**: If `IS_STAGING_DATABASE` is missing or false, or if `STAGING_ACCESS_SECRET` is unset, `vulnerableDemoMode` immediately evaluates to `false`.
+2. **Production Immunity**: In production (`APP_ENV=production`), `vulnerableDemoMode` is unconditionally forced to `false` regardless of any other environment variables.
+3. **Database Guard**: `npm --prefix server run db:seed:demo` refuses to execute unless `APP_ENV=staging` and `IS_STAGING_DATABASE=true`.
+4. **Access Restriction**: Requests to the staging API must supply `X-Staging-Access-Key` or authenticate via Cloudflare Access (`Cf-Access-Authenticated-User-Email`). Unauthorized public traffic is rejected with HTTP `403 Forbidden`.

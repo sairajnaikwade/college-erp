@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/environment';
-import { errorHandler, defaultRateLimiter } from './middleware';
+import { errorHandler, defaultRateLimiter, stagingAccessGuard } from './middleware';
 import routes from './routes';
 import { ApiError } from './utils';
 
@@ -24,7 +24,14 @@ app.use(cors({
   origin: allowedOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Staging-Access-Key',
+    'X-Staging-Secret',
+    'Cf-Access-Jwt-Assertion',
+    'Cf-Access-Authenticated-User-Email',
+  ],
 }));
 
 // ─── Request Logging ─────────────────────────────────────
@@ -36,6 +43,9 @@ app.use(express.urlencoded({ extended: true }));
 
 // ─── Rate Limiting ───────────────────────────────────────
 app.use('/api/', defaultRateLimiter);
+
+// ─── Staging Access Guard (Fails closed if unauthorized) ──
+app.use('/api', stagingAccessGuard);
 
 // ─── API Routes ──────────────────────────────────────────
 app.use('/api', routes);

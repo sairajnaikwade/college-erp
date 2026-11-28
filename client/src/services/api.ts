@@ -24,6 +24,17 @@ apiClient.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+
+    const stagingKey =
+      (import.meta.env.VITE_STAGING_ACCESS_KEY as string | undefined) ||
+      sessionStorage.getItem('erp_staging_key') ||
+      (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('staging_key') : null);
+
+    if (stagingKey) {
+      config.headers['X-Staging-Access-Key'] = stagingKey;
+      sessionStorage.setItem('erp_staging_key', stagingKey);
+    }
+
     return config;
   },
   (error) => {
