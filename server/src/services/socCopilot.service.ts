@@ -6,6 +6,7 @@ import { SecurityEvent } from '../types/security-events';
 export interface SocEventPayload {
   website_id: string;
   event_id: string;
+  source?: string;
   user_id: string;
   role?: string;
   event_type: string;
@@ -15,6 +16,9 @@ export interface SocEventPayload {
   endpoint: string;
   method: string;
   result: string;
+  severity?: string;
+  action?: string;
+  operation?: string;
   original_value?: unknown;
   modified_value?: unknown;
   ip_address?: string;
@@ -22,6 +26,33 @@ export interface SocEventPayload {
   timestamp: string;
   detection_reason?: string;
   is_demo?: boolean;
+  actor?: {
+    user_id: string;
+    email: string;
+    role: string;
+  };
+  target?: {
+    user_id?: string;
+    email?: string;
+    role?: string;
+  };
+  access_context?: {
+    requested_identity?: string;
+    requested_role?: string;
+    resource?: string;
+    operation?: string;
+  };
+  changes?: {
+    field?: string;
+    previous_value?: unknown;
+    new_value?: unknown;
+  };
+  security?: {
+    result: string;
+    severity: string;
+    is_demo: boolean;
+    detection_reason?: string;
+  };
   metadata?: Record<string, unknown>;
 }
 
@@ -41,6 +72,7 @@ export class SocCopilotService {
     'LOGIN_FAILURE',
     'LOGOUT',
     'UNAUTHORIZED_ACCESS_ATTEMPT',
+    'UNAUTHORIZED_DASHBOARD_ACCESS',
     'UNAUTHORIZED_ATTENDANCE_MODIFICATION',
     'UNAUTHORIZED_MARKS_MODIFICATION',
     'UNAUTHORIZED_RECORD_ACCESS',
@@ -126,6 +158,7 @@ export class SocCopilotService {
       const payload: SocEventPayload = {
         website_id: websiteId,
         event_id: event.event_id,
+        source: event.source || 'COLLEGE_ERP',
         user_id: event.user_id || 'anonymous',
         role: event.role,
         event_type: event.event_type,
@@ -137,6 +170,9 @@ export class SocCopilotService {
         endpoint: event.endpoint || '/api/auth/login',
         method: event.method || 'POST',
         result: event.result || 'SUCCESS',
+        ...(event.severity ? { severity: event.severity } : {}),
+        ...(event.action ? { action: event.action } : {}),
+        ...(event.operation ? { operation: event.operation } : {}),
         ...(event.original_value !== undefined ? { original_value: event.original_value } : {}),
         ...(event.modified_value !== undefined ? { modified_value: event.modified_value } : {}),
         ip_address: event.ip_address,
@@ -144,7 +180,22 @@ export class SocCopilotService {
         timestamp,
         ...(event.detection_reason ? { detection_reason: event.detection_reason } : {}),
         ...(event.is_demo !== undefined ? { is_demo: event.is_demo } : {}),
-        metadata: event.metadata || {},
+        ...(event.actor ? { actor: event.actor } : {}),
+        ...(event.target ? { target: event.target } : {}),
+        ...(event.access_context ? { access_context: event.access_context } : {}),
+        ...(event.changes ? { changes: event.changes } : {}),
+        ...(event.security ? { security: event.security } : {}),
+        metadata: {
+          ...(event.metadata || {}),
+          ...(event.actor ? { actor: event.actor } : {}),
+          ...(event.target ? { target: event.target } : {}),
+          ...(event.access_context ? { access_context: event.access_context } : {}),
+          ...(event.changes ? { changes: event.changes } : {}),
+          ...(event.security ? { security: event.security } : {}),
+          ...(event.severity ? { severity: event.severity } : {}),
+          ...(event.action ? { action: event.action } : {}),
+          ...(event.operation ? { operation: event.operation } : {}),
+        },
       };
 
       // 5. Generate HMAC signature

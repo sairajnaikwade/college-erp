@@ -349,7 +349,8 @@ export async function seedDemoData(): Promise<void> {
       `
       INSERT INTO attendance (student_id, class_id, subject_id, marked_by, attendance_date, status, remarks)
       VALUES ($1, $2, $3, $4, CURRENT_DATE, 'ABSENT', 'Synthetic demo attendance for student1')
-      ON CONFLICT (student_id, subject_id, attendance_date) DO NOTHING;
+      ON CONFLICT (student_id, subject_id, attendance_date) DO UPDATE
+        SET status = 'ABSENT', remarks = 'Synthetic demo attendance for student1';
       `,
       [student1Id, demoClassId, demoSubjectId, staff1RowRes.rows[0].id as string]
     );
@@ -358,7 +359,8 @@ export async function seedDemoData(): Promise<void> {
       `
       INSERT INTO student_marks (student_id, component_id, marks_obtained, status, remarks, entered_by)
       VALUES ($1, $2, 65.00, 'PUBLISHED', 'Synthetic demo marks for student1', $3)
-      ON CONFLICT (student_id, component_id) DO NOTHING;
+      ON CONFLICT (student_id, component_id) DO UPDATE
+        SET marks_obtained = 65.00, remarks = 'Synthetic demo marks for student1';
       `,
       [student1Id, demoCompId, staff1RowRes.rows[0].id as string]
     );

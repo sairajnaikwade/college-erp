@@ -233,7 +233,18 @@ export function DashboardLayout({ role }: DashboardLayoutProps) {
   const { user } = useAuth();
 
   const currentRole = role || user?.role || 'STUDENT';
-  const displayName = user ? `${user.first_name} ${user.last_name}` : undefined;
+  const isDemoAccount =
+    user?.email === 'student1@college.edu' ||
+    user?.email === 'staff1@college.edu' ||
+    user?.email === 'admin1@college.edu' ||
+    Boolean(role);
+
+  let displayName = user ? `${user.first_name} ${user.last_name}` : undefined;
+  if (isDemoAccount) {
+    if (currentRole === 'STAFF') displayName = 'STAFF ONE';
+    else if (currentRole === 'ADMIN') displayName = 'ADMIN ONE';
+    else if (currentRole === 'STUDENT') displayName = 'STUDENT ONE';
+  }
 
   const handleMenuToggle = () => {
     // On mobile (< 768px), toggle the off-canvas drawer
@@ -281,7 +292,7 @@ export function DashboardLayout({ role }: DashboardLayoutProps) {
         `}
       >
         {/* User Identity Ribbon Subheader */}
-        <UserIdentityBar />
+        <UserIdentityBar role={currentRole} />
 
         {/* Main Content Area */}
         <main className="flex-1 p-3.5 sm:p-5 md:p-6 max-w-7xl w-full mx-auto min-w-0">

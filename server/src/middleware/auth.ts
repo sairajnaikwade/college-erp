@@ -146,19 +146,45 @@ export function authorize(...allowedRoles: UserRole[]) {
       if (isAdminOverviewDemoBypass) {
         const isStaffActor = req.user.role === 'STAFF';
         telemetryService.emit({
-          eventType: isStaffActor
-            ? 'STAFF_ACCESS_ADMIN_DASHBOARD'
-            : 'STUDENT_ACCESS_ADMIN_DASHBOARD',
+          eventType: 'UNAUTHORIZED_DASHBOARD_ACCESS',
           result: 'ALLOWED',
           req,
           userId: req.user.id,
           userRole: req.user.role,
+          userEmail: req.user.email,
           targetModule: 'admin_dashboard',
-          resourceType: 'USER',
+          resourceType: 'ADMIN_DASHBOARD',
           detectionReason: isStaffActor
-            ? 'DEMO_STAFF_ACCESS_ADMIN_DASHBOARD'
-            : 'DEMO_STUDENT_ACCESS_ADMIN_DASHBOARD',
+            ? 'Staff account accessed admin dashboard without authorization.'
+            : 'Student account accessed admin dashboard without authorization.',
+          severity: 'CRITICAL',
+          action: 'ACCESS',
+          operation: 'ACCESS',
           isDemo: true,
+          actor: {
+            user_id: req.user.id,
+            email: req.user.email,
+            role: req.user.role,
+          },
+          target: {
+            user_id: req.user.id,
+            email: req.user.email,
+            role: req.user.role,
+          },
+          accessContext: {
+            requested_identity: 'admin1@college.edu',
+            requested_role: 'ADMIN',
+            resource: 'ADMIN_DASHBOARD',
+            operation: 'ACCESS',
+          },
+          security: {
+            result: 'ALLOWED',
+            severity: 'CRITICAL',
+            is_demo: true,
+            detection_reason: isStaffActor
+              ? 'Staff account accessed admin dashboard without authorization.'
+              : 'Student account accessed admin dashboard without authorization.',
+          },
           metadata: {
             path: req.originalUrl,
             method: req.method,
@@ -184,15 +210,41 @@ export function authorize(...allowedRoles: UserRole[]) {
       if (isStaffDashboardDemoBypass) {
         if (normalizedPath === '/api/timetable/staff') {
           telemetryService.emit({
-            eventType: 'STUDENT_ACCESS_STAFF_DASHBOARD',
+            eventType: 'UNAUTHORIZED_DASHBOARD_ACCESS',
             result: 'ALLOWED',
             req,
             userId: req.user.id,
             userRole: req.user.role,
+            userEmail: req.user.email,
             targetModule: 'staff_dashboard',
-            resourceType: 'USER',
-            detectionReason: 'DEMO_STUDENT_ACCESS_STAFF_DASHBOARD',
+            resourceType: 'STAFF_DASHBOARD',
+            detectionReason: 'Student account accessed staff dashboard without authorization.',
+            severity: 'HIGH',
+            action: 'ACCESS',
+            operation: 'ACCESS',
             isDemo: true,
+            actor: {
+              user_id: req.user.id,
+              email: req.user.email,
+              role: 'STUDENT',
+            },
+            target: {
+              user_id: req.user.id,
+              email: req.user.email,
+              role: 'STUDENT',
+            },
+            accessContext: {
+              requested_identity: 'staff1@college.edu',
+              requested_role: 'STAFF',
+              resource: 'STAFF_DASHBOARD',
+              operation: 'ACCESS',
+            },
+            security: {
+              result: 'ALLOWED',
+              severity: 'HIGH',
+              is_demo: true,
+              detection_reason: 'Student account accessed staff dashboard without authorization.',
+            },
             metadata: {
               path: req.originalUrl,
               method: req.method,

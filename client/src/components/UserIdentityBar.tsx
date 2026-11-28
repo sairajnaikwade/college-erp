@@ -1,8 +1,13 @@
 import React from 'react';
+import type { UserRole } from '../types';
 import { useAuth } from '../hooks/useAuth';
 import { GraduationCap, Briefcase, UserCheck } from 'lucide-react';
 
-export const UserIdentityBar: React.FC = () => {
+interface UserIdentityBarProps {
+  role?: UserRole;
+}
+
+export const UserIdentityBar: React.FC<UserIdentityBarProps> = ({ role: activeRole }) => {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
@@ -26,8 +31,14 @@ export const UserIdentityBar: React.FC = () => {
     return null;
   }
 
-  const role = user.role;
-  const fullName = `${user.first_name} ${user.last_name}`;
+  const role = activeRole || user.role;
+  const isDemoOverride =
+    user.email === 'student1@college.edu' ||
+    user.email === 'staff1@college.edu' ||
+    user.email === 'admin1@college.edu' ||
+    Boolean(activeRole);
+
+  let fullName = `${user.first_name} ${user.last_name}`;
   const accountStatus = user.account_status || 'ACTIVE';
 
   let idLabel = '';
@@ -36,7 +47,31 @@ export const UserIdentityBar: React.FC = () => {
   const secondaryDetails: { label: string; value: string }[] = [];
   let RoleIcon = GraduationCap;
 
-  if (role === 'STUDENT') {
+  if (isDemoOverride && role === 'STAFF') {
+    fullName = 'STAFF ONE';
+    idLabel = 'Employee ID';
+    idValue = 'DEMO-EMP-101';
+    departmentOrDesignation = 'Dept. of DEMO';
+    secondaryDetails.push({ label: 'Designation', value: 'Demo Staff One' });
+    RoleIcon = Briefcase;
+  } else if (isDemoOverride && role === 'ADMIN') {
+    fullName = 'ADMIN ONE';
+    idLabel = 'Admin ID';
+    idValue = 'admin1';
+    departmentOrDesignation = 'System & Institutional Administration';
+    secondaryDetails.push({ label: 'Access Level', value: 'Superuser / Full RBAC' });
+    RoleIcon = UserCheck;
+  } else if (isDemoOverride && role === 'STUDENT') {
+    fullName = 'STUDENT ONE';
+    idLabel = 'Roll No';
+    idValue = 'DEMO-2026-101';
+    departmentOrDesignation = 'Dept. of DEMO';
+    secondaryDetails.push({ label: 'Year', value: 'Year 1' });
+    secondaryDetails.push({ label: 'Semester', value: 'Sem 1' });
+    secondaryDetails.push({ label: 'Division', value: 'D' });
+    secondaryDetails.push({ label: 'Class', value: 'DEMO - Year 1 Sem 1 Div D' });
+    RoleIcon = GraduationCap;
+  } else if (role === 'STUDENT') {
     idLabel = 'Roll No';
     idValue = user.student_roll_number || user.enrollment_number || user.id.slice(0, 8).toUpperCase();
     departmentOrDesignation = user.department_name || (user.department_code ? `Dept. of ${user.department_code}` : 'Engineering');

@@ -17,6 +17,7 @@ export interface EmitEventParams {
   req?: Request;
   userId?: string;
   userRole?: UserRole;
+  userEmail?: string;
   targetModule?: string;
   resourceType?: ResourceType;
   resourceId?: string;
@@ -24,6 +25,36 @@ export interface EmitEventParams {
   modifiedValue?: unknown;
   detectionReason?: string;
   isDemo?: boolean;
+  severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  action?: string;
+  operation?: string;
+  actor?: {
+    user_id: string;
+    email: string;
+    role: string;
+  };
+  target?: {
+    user_id?: string;
+    email?: string;
+    role?: string;
+  };
+  accessContext?: {
+    requested_identity?: string;
+    requested_role?: string;
+    resource?: string;
+    operation?: string;
+  };
+  changes?: {
+    field?: string;
+    previous_value?: unknown;
+    new_value?: unknown;
+  };
+  security?: {
+    result: string;
+    severity: string;
+    is_demo: boolean;
+    detection_reason?: string;
+  };
   metadata?: Record<string, unknown>;
 }
 
@@ -41,6 +72,7 @@ class TelemetryService {
       req,
       userId = 'anonymous',
       userRole = 'STUDENT',
+      userEmail,
       targetModule,
       resourceType,
       resourceId,
@@ -48,6 +80,13 @@ class TelemetryService {
       modifiedValue,
       detectionReason,
       isDemo,
+      severity,
+      action,
+      operation,
+      actor,
+      target,
+      accessContext,
+      changes,
       metadata = {},
     } = params;
 
@@ -56,8 +95,25 @@ class TelemetryService {
     const endpoint = req ? req.originalUrl || req.url : '/';
     const method = req ? req.method : 'INTERNAL';
 
+    const reqUser = (req as Request & { user?: { email?: string; id?: string; role?: string } })?.user;
+    const resolvedEmail = userEmail || reqUser?.email || (userId.includes('@') ? userId : 'demo.student@college.edu');
+
+    const defaultActor = actor || {
+      user_id: userId,
+      email: resolvedEmail,
+      role: userRole,
+    };
+
+    const defaultSecurity = {
+      result,
+      severity: severity || (eventType.includes('MARKS') || eventType.includes('ADMIN') ? 'CRITICAL' : 'HIGH'),
+      is_demo: Boolean(isDemo),
+      ...(detectionReason ? { detection_reason: detectionReason } : {}),
+    };
+
     const event: SecurityEvent = {
       event_id: uuidv4(),
+      source: 'COLLEGE_ERP',
       user_id: userId,
       role: userRole,
       event_type: eventType,
@@ -67,6 +123,9 @@ class TelemetryService {
       endpoint,
       method,
       result,
+      severity: severity || (defaultSecurity.severity as 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'),
+      action,
+      operation,
       ...(originalValue !== undefined ? { original_value: originalValue } : {}),
       ...(modifiedValue !== undefined ? { modified_value: modifiedValue } : {}),
       ip_address: sourceIp,
@@ -74,7 +133,19 @@ class TelemetryService {
       timestamp: new Date().toISOString(),
       detection_reason: detectionReason,
       is_demo: isDemo,
-      metadata,
+      actor: defaultActor,
+      ...(target ? { target } : {}),
+      ...(accessContext ? { access_context: accessContext } : {}),
+      ...(changes ? { changes } : {}),
+      security: defaultSecurity,
+      metadata: {
+        ...metadata,
+        actor: defaultActor,
+        ...(target ? { target } : {}),
+        ...(accessContext ? { access_context: accessContext } : {}),
+        ...(changes ? { changes } : {}),
+        security: defaultSecurity,
+      },
     };
 
     // Log structured event
@@ -96,6 +167,7 @@ class TelemetryService {
         'LOGIN_FAILURE',
         'LOGOUT',
         'UNAUTHORIZED_ACCESS_ATTEMPT',
+        'UNAUTHORIZED_DASHBOARD_ACCESS',
         'UNAUTHORIZED_ATTENDANCE_MODIFICATION',
         'UNAUTHORIZED_MARKS_MODIFICATION',
         'UNAUTHORIZED_RECORD_ACCESS',

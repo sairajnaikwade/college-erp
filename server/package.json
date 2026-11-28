@@ -22,7 +22,8 @@
     "test:quiz": "tsx src/tests/quiz.test.ts",
     "test:marks": "tsx src/tests/marks.test.ts",
     "test:reports": "tsx src/tests/reports.test.ts",
-    "test:soc-demo": "tsx src/tests/soc_demo.test.ts"
+    "test:soc-demo": "tsx src/tests/soc_demo.test.ts",
+    "test:bac": "tsx src/tests/live_bac_verify.ts"
   },
   "dependencies": {
     "@types/bcryptjs": "^2.4.6",

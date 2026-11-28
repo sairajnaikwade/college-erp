@@ -88,7 +88,16 @@ export function TopNav({
   const displayName =
     userName ||
     (user ? `${user.first_name} ${user.last_name}` : 'Authenticated User');
-  const displayRole = user?.role || userRole;
+  const displayRole = userRole || user?.role || 'STUDENT';
+
+  const displayEmail =
+    displayRole === 'STAFF' && (user?.role === 'STUDENT' || user?.email === 'staff1@college.edu')
+      ? 'staff1@college.edu'
+      : displayRole === 'ADMIN' && (user?.role !== 'ADMIN' || user?.email === 'admin1@college.edu')
+      ? 'admin1@college.edu'
+      : user?.email === 'student1@college.edu'
+      ? 'student1@college.edu'
+      : user?.email || 'user@college.edu';
 
   const initials = displayName
     .replace('Dr. ', '')
@@ -315,7 +324,7 @@ export function TopNav({
               <div className="fixed sm:absolute top-[calc(var(--topnav-height)+4px)] sm:top-auto right-2 sm:right-0 mt-2 w-[calc(100vw-1rem)] max-w-xs sm:w-64 bg-white rounded-xl border border-surface-200 shadow-xl py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
                 <div className="px-4 py-2.5 border-b border-surface-100">
                   <p className="text-sm font-bold text-surface-900 truncate">{displayName}</p>
-                  <p className="text-xs text-surface-400 truncate">{user?.email || 'user@college.edu'}</p>
+                  <p className="text-xs text-surface-400 truncate">{displayEmail}</p>
                   <div className="mt-1.5 flex items-center gap-2">
                     <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${roleBadgeColors[displayRole]}`}>
                       {roleLabels[displayRole]}
