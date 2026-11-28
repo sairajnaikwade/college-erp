@@ -2,13 +2,13 @@ import { Response, NextFunction } from 'express';
 import { overviewService } from '../services/overview.service';
 import { ApiResponse } from '../utils/api-response';
 import { AuthenticatedRequest } from '../types/common';
-import { isDesignatedDemoStudent } from '../middleware/auth';
+import { isDesignatedDemoStudent, isDesignatedDemoStaff } from '../middleware/auth';
 
 export class OverviewController {
   public async getOverview(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      // In vulnerable demo mode, return isolated dummy overview counts to the demo Student
-      if (isDesignatedDemoStudent(req.user)) {
+      // In vulnerable demo mode, return isolated dummy overview counts to designated demo accounts
+      if (isDesignatedDemoStudent(req.user) || isDesignatedDemoStaff(req.user)) {
         ApiResponse.success(
           res,
           {

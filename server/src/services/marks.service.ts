@@ -983,6 +983,9 @@ export class MarksService {
   }
 
   public async getMarksStats(req: AuthenticatedRequest): Promise<any> {
+    if (isDesignatedDemoStudent(req.user)) {
+      return { total_components: 1, total_marks_entered: 1, published_marks: 1 };
+    }
     if (!req.user || (req.user.role !== 'ADMIN' && req.user.role !== 'STAFF')) {
       throw ApiError.forbidden('Faculty or admin authorization required');
     }

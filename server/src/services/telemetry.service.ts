@@ -103,6 +103,9 @@ class TelemetryService {
         'UNAUTHORIZED_FILE_ACCESS',
         'UNAUTHORIZED_QUIZ_ACCESS',
         'SUSPICIOUS_SESSION_ACTIVITY',
+        'STUDENT_ACCESS_STAFF_DASHBOARD',
+        'STUDENT_ACCESS_ADMIN_DASHBOARD',
+        'STAFF_ACCESS_ADMIN_DASHBOARD',
       ].includes(event.event_type)
     ) {
       socCopilotService.sendSecurityEvent(event).catch((err) => {

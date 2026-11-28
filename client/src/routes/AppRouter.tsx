@@ -5,13 +5,29 @@ import { useAuth } from '../hooks/useAuth';
 import { useDemoMode } from '../hooks/useDemoMode';
 import type { UserRole } from '../types';
 
+const isDesignatedDemoStudentUser = (user: { role?: UserRole; email?: string; username?: string } | null): boolean => {
+  if (!user || user.role !== 'STUDENT') return false;
+  const email = user.email?.trim().toLowerCase();
+  const username = user.username?.trim().toLowerCase();
+  return (
+    email === 'demo.student@college.edu' ||
+    username === 'demo.student' ||
+    email === 'student1@college.edu' ||
+    username === 'student1'
+  );
+};
+
+const isDesignatedDemoStaffUser = (user: { role?: UserRole; email?: string; username?: string } | null): boolean => {
+  if (!user || user.role !== 'STAFF') return false;
+  const email = user.email?.trim().toLowerCase();
+  const username = user.username?.trim().toLowerCase();
+  return email === 'staff1@college.edu' || username === 'staff1';
+};
+
 const AdminAttendanceRoute: React.FC = () => {
   const { user } = useAuth();
   const { isDemoMode } = useDemoMode();
-  const isDemoStudent =
-    isDemoMode &&
-    user?.role === 'STUDENT' &&
-    (user.email === 'demo.student@college.edu' || user.username === 'demo.student');
+  const isDemoStudent = isDemoMode && isDesignatedDemoStudentUser(user);
 
   return isDemoStudent ? <StaffAttendancePage /> : <AttendancePage />;
 };
@@ -44,18 +60,20 @@ import {
 interface ProtectedRouteProps {
   allowedRole?: UserRole;
   allowDemoStudent?: boolean;
+  allowDemoStaff?: boolean;
   children: React.ReactNode;
 }
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   allowedRole,
   allowDemoStudent = false,
+  allowDemoStaff = false,
   children,
 }) => {
   const { isAuthenticated, user, isLoading } = useAuth();
   const { isDemoMode, isCheckingDemoMode } = useDemoMode();
 
-  if (isLoading || (allowDemoStudent && isCheckingDemoMode)) {
+  if (isLoading || ((allowDemoStudent || allowDemoStaff) && isCheckingDemoMode)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface-50">
         <div className="w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full animate-spin" />
@@ -68,12 +86,16 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   const isDesignatedDemoStudent =
-    allowDemoStudent &&
-    isDemoMode &&
-    user.role === 'STUDENT' &&
-    (user.email === 'demo.student@college.edu' || user.username === 'demo.student');
+    allowDemoStudent && isDemoMode && isDesignatedDemoStudentUser(user);
+  const isDesignatedDemoStaff =
+    allowDemoStaff && isDemoMode && isDesignatedDemoStaffUser(user);
 
-  if (allowedRole && user.role !== allowedRole && !isDesignatedDemoStudent) {
+  if (
+    allowedRole &&
+    user.role !== allowedRole &&
+    !isDesignatedDemoStudent &&
+    !isDesignatedDemoStaff
+  ) {
     // Redirect to user's assigned portal
     return <Navigate to={`/${user.role.toLowerCase()}/dashboard`} replace />;
   }
@@ -130,34 +152,34 @@ export const AppRouter: React.FC = () => {
       <Route
         path="/staff"
         element={
-          <ProtectedRoute allowedRole="STAFF">
+          <ProtectedRoute allowedRole="STAFF" allowDemoStudent>
             <DashboardLayout role="STAFF" />
           </ProtectedRoute>
         }
       >
         <Route index element={<Navigate to="/staff/dashboard" replace />} />
         <Route path="dashboard" element={<StaffDashboard />} />
-        <Route path="attendance" element={<StaffAttendancePage />} />
-        <Route path="timetable" element={<TimetablePage />} />
-        <Route path="assignments" element={<AssignmentsPage />} />
-        <Route path="notes" element={<NotesPage />} />
-        <Route path="notices" element={<NoticesPage />} />
-        <Route path="quizzes" element={<QuizzesPage />} />
-        <Route path="quizzes/:id/analytics" element={<QuizAnalyticsPage />} />
-        <Route path="marks" element={<MarksPage />} />
-        <Route path="marks/components" element={<MarksPage />} />
-        <Route path="results" element={<ResultsPage />} />
-        <Route path="reports" element={<ReportsPage />} />
-        <Route path="reports/attendance" element={<ReportsPage />} />
-        <Route path="reports/performance" element={<ReportsPage />} />
-        <Route path="profile" element={<ProfilePage />} />
+        <Route path="attendance" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><StaffAttendancePage /></ProtectedRoute>} />
+        <Route path="timetable" element={<ProtectedRoute allowedRole="STAFF"><TimetablePage /></ProtectedRoute>} />
+        <Route path="assignments" element={<ProtectedRoute allowedRole="STAFF"><AssignmentsPage /></ProtectedRoute>} />
+        <Route path="notes" element={<ProtectedRoute allowedRole="STAFF"><NotesPage /></ProtectedRoute>} />
+        <Route path="notices" element={<ProtectedRoute allowedRole="STAFF"><NoticesPage /></ProtectedRoute>} />
+        <Route path="quizzes" element={<ProtectedRoute allowedRole="STAFF"><QuizzesPage /></ProtectedRoute>} />
+        <Route path="quizzes/:id/analytics" element={<ProtectedRoute allowedRole="STAFF"><QuizAnalyticsPage /></ProtectedRoute>} />
+        <Route path="marks" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><MarksPage /></ProtectedRoute>} />
+        <Route path="marks/components" element={<ProtectedRoute allowedRole="STAFF"><MarksPage /></ProtectedRoute>} />
+        <Route path="results" element={<ProtectedRoute allowedRole="STAFF"><ResultsPage /></ProtectedRoute>} />
+        <Route path="reports" element={<ProtectedRoute allowedRole="STAFF"><ReportsPage /></ProtectedRoute>} />
+        <Route path="reports/attendance" element={<ProtectedRoute allowedRole="STAFF"><ReportsPage /></ProtectedRoute>} />
+        <Route path="reports/performance" element={<ProtectedRoute allowedRole="STAFF"><ReportsPage /></ProtectedRoute>} />
+        <Route path="profile" element={<ProtectedRoute allowedRole="STAFF"><ProfilePage /></ProtectedRoute>} />
       </Route>
 
       {/* Admin Routes */}
       <Route
         path="/admin"
         element={
-          <ProtectedRoute allowedRole="ADMIN" allowDemoStudent>
+          <ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff>
             <DashboardLayout role="ADMIN" />
           </ProtectedRoute>
         }
@@ -181,6 +203,47 @@ export const AppRouter: React.FC = () => {
         <Route path="reports" element={<ProtectedRoute allowedRole="ADMIN"><ReportsPage /></ProtectedRoute>} />
         <Route path="reports/department" element={<ProtectedRoute allowedRole="ADMIN"><ReportsPage /></ProtectedRoute>} />
         <Route path="profile" element={<ProtectedRoute allowedRole="ADMIN"><ProfilePage /></ProtectedRoute>} />
+      </Route>
+
+      {/* Dedicated Demo Role-Switch Dashboard Routes */}
+      <Route
+        path="/student1"
+        element={
+          <ProtectedRoute allowedRole="STUDENT">
+            <DashboardLayout role="STUDENT" />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="/student1/dashboard" replace />} />
+        <Route path="dashboard" element={<StudentDashboard />} />
+      </Route>
+
+      <Route
+        path="/staff1"
+        element={
+          <ProtectedRoute allowedRole="STAFF" allowDemoStudent>
+            <DashboardLayout role="STAFF" />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="/staff1/dashboard" replace />} />
+        <Route path="dashboard" element={<StaffDashboard />} />
+        <Route path="attendance" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><StaffAttendancePage /></ProtectedRoute>} />
+        <Route path="marks" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><MarksPage /></ProtectedRoute>} />
+      </Route>
+
+      <Route
+        path="/admin1"
+        element={
+          <ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff>
+            <DashboardLayout role="ADMIN" />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="/admin1/dashboard" replace />} />
+        <Route path="dashboard" element={<AdminDashboard />} />
+        <Route path="attendance" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent><AdminAttendanceRoute /></ProtectedRoute>} />
+        <Route path="marks" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent><MarksPage /></ProtectedRoute>} />
       </Route>
 
       {/* Direct profile fallback */}

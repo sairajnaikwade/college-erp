@@ -536,6 +536,9 @@ export class QuizService {
     req: AuthenticatedRequest,
     filters: QuizFilterOptions = {}
   ): Promise<QuizWithDetails[]> {
+    if (isDesignatedDemoStudent(req.user)) {
+      return [];
+    }
     if (!req.user || (req.user.role !== 'STAFF' && req.user.role !== 'ADMIN')) {
       throw ApiError.forbidden('Faculty or admin authorization required');
     }

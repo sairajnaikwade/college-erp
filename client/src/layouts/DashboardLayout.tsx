@@ -232,7 +232,7 @@ export function DashboardLayout({ role }: DashboardLayoutProps) {
   const [supportOpen, setSupportOpen] = useState(false);
   const { user } = useAuth();
 
-  const currentRole = user?.role || role;
+  const currentRole = role || user?.role || 'STUDENT';
   const displayName = user ? `${user.first_name} ${user.last_name}` : undefined;
 
   const handleMenuToggle = () => {

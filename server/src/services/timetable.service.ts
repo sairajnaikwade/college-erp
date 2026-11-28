@@ -15,6 +15,7 @@ import { departmentRepository } from '../repositories/department.repository';
 import { ApiError } from '../utils/api-error';
 import { telemetryService } from './telemetry.service';
 import { AuthenticatedRequest } from '../types/common';
+import { isDesignatedDemoStudent } from '../middleware/auth';
 
 const VALID_DAYS: DayOfWeek[] = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const VALID_TYPES: LectureType[] = ['THEORY', 'LAB', 'TUTORIAL', 'SEMINAR'];
@@ -66,6 +67,9 @@ export class TimetableService {
     queryParams: Record<string, unknown> = {}
   ): Promise<TimetableWithDetails[]> {
     const user = req.user;
+    if (isDesignatedDemoStudent(user)) {
+      return [];
+    }
     if (!user || user.role !== 'STAFF') {
       throw ApiError.forbidden('Only staff members can access staff timetable endpoint.');
     }

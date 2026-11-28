@@ -99,15 +99,33 @@ export async function authenticate(
 
 /**
  * Returns true only when isolated development demo mode is active and the
- * authenticated user is the designated demo Student account.
+ * authenticated user is one of the designated demo Student accounts.
  */
 export function isDesignatedDemoStudent(user?: AuthenticatedRequest['user']): boolean {
+  if (!env.socVulnerableDemoMode || !user || user.role !== 'STUDENT') {
+    return false;
+  }
+  const email = user.email?.trim().toLowerCase();
+  const username = user.username?.trim().toLowerCase();
   return (
-    env.socVulnerableDemoMode &&
-    Boolean(user) &&
-    user!.role === 'STUDENT' &&
-    (user!.email === 'demo.student@college.edu' || user!.username === 'demo.student')
+    email === 'demo.student@college.edu' ||
+    username === 'demo.student' ||
+    email === 'student1@college.edu' ||
+    username === 'student1'
   );
+}
+
+/**
+ * Returns true only when isolated development demo mode is active and the
+ * authenticated user is the designated demo Staff account.
+ */
+export function isDesignatedDemoStaff(user?: AuthenticatedRequest['user']): boolean {
+  if (!env.socVulnerableDemoMode || !user || user.role !== 'STAFF') {
+    return false;
+  }
+  const email = user.email?.trim().toLowerCase();
+  const username = user.username?.trim().toLowerCase();
+  return email === 'staff1@college.edu' || username === 'staff1';
 }
 
 /**
@@ -122,23 +140,31 @@ export function authorize(...allowedRoles: UserRole[]) {
     if (!allowedRoles.includes(req.user.role)) {
       const normalizedPath = req.originalUrl.split('?')[0];
       const isAdminOverviewDemoBypass =
-        isDesignatedDemoStudent(req.user) &&
+        (isDesignatedDemoStudent(req.user) || isDesignatedDemoStaff(req.user)) &&
         (normalizedPath === '/api/admin/overview' || req.baseUrl === '/api/admin');
 
       if (isAdminOverviewDemoBypass) {
+        const isStaffActor = req.user.role === 'STAFF';
         telemetryService.emit({
-          eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
+          eventType: isStaffActor
+            ? 'STAFF_ACCESS_ADMIN_DASHBOARD'
+            : 'STUDENT_ACCESS_ADMIN_DASHBOARD',
           result: 'ALLOWED',
           req,
           userId: req.user.id,
           userRole: req.user.role,
-          targetModule: 'admin',
+          targetModule: 'admin_dashboard',
           resourceType: 'USER',
-          detectionReason: 'DEMO_BROKEN_ACCESS_CONTROL_ADMIN_OVERVIEW',
+          detectionReason: isStaffActor
+            ? 'DEMO_STAFF_ACCESS_ADMIN_DASHBOARD'
+            : 'DEMO_STUDENT_ACCESS_ADMIN_DASHBOARD',
           isDemo: true,
           metadata: {
             path: req.originalUrl,
             method: req.method,
+            actual_role: req.user.role,
+            requested_dashboard: '/admin1/dashboard',
+            account_identifier: req.user.email,
             requiredRoles: allowedRoles,
             userRole: req.user.role,
             actionAttempted: 'VIEW_ADMIN_OVERVIEW',
@@ -146,6 +172,41 @@ export function authorize(...allowedRoles: UserRole[]) {
             is_demo: true,
           },
         });
+        return next();
+      }
+
+      const isStaffDashboardDemoBypass =
+        isDesignatedDemoStudent(req.user) &&
+        (normalizedPath === '/api/timetable/staff' ||
+          normalizedPath === '/api/quizzes/staff' ||
+          normalizedPath === '/api/marks/stats');
+
+      if (isStaffDashboardDemoBypass) {
+        if (normalizedPath === '/api/timetable/staff') {
+          telemetryService.emit({
+            eventType: 'STUDENT_ACCESS_STAFF_DASHBOARD',
+            result: 'ALLOWED',
+            req,
+            userId: req.user.id,
+            userRole: req.user.role,
+            targetModule: 'staff_dashboard',
+            resourceType: 'USER',
+            detectionReason: 'DEMO_STUDENT_ACCESS_STAFF_DASHBOARD',
+            isDemo: true,
+            metadata: {
+              path: req.originalUrl,
+              method: req.method,
+              actual_role: req.user.role,
+              requested_dashboard: '/staff1/dashboard',
+              account_identifier: req.user.email,
+              requiredRoles: allowedRoles,
+              userRole: req.user.role,
+              actionAttempted: 'VIEW_STAFF_DASHBOARD',
+              httpStatus: 200,
+              is_demo: true,
+            },
+          });
+        }
         return next();
       }
 

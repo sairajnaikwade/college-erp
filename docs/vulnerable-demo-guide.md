@@ -51,6 +51,9 @@ npm --prefix client run build
 
 | Role | Email | Password | Notes |
 |---|---|---|---|
+| **Demo Student 1 (URL Demo)** | `student1@college.edu` | `Student1@123` | Lands on `/student1/dashboard`; allowed `/staff1/dashboard` & `/admin1/dashboard` |
+| **Demo Staff 1 (URL Demo)** | `staff1@college.edu` | `Staff1@123` | Lands on `/staff1/dashboard`; allowed `/admin1/dashboard` |
+| **Demo Admin 1 (URL Demo)** | `admin1@college.edu` | `Admin1@123` | Lands on `/admin1/dashboard` |
 | **Designated Demo Student** | `demo.student@college.edu` | `DemoUser@123` | Allowed controlled demo bypasses |
 | **Target Demo Student** | `demo.student2@college.edu` | `DemoUser@123` | Target for IDOR, attendance & marks edits |
 | **Demo Faculty** | `demo.staff@college.edu` | `DemoUser@123` | Owns `DEMO101` & `DEMO-MID` |
@@ -62,12 +65,15 @@ npm --prefix client run build
 
 | # | Scenario | Manual Action / Endpoint | Expected Result | SOC Event Type (`is_demo: true`) |
 |---|---|---|---|---|
-| 1 | **Broken Access Control** | Log in as `demo.student@college.edu`, change URL from `/student/dashboard` to `/admin/dashboard` (`GET /api/admin/overview`) | HTTP `200` (Dummy counts) | `UNAUTHORIZED_ACCESS_ATTEMPT` (`ALLOWED`) |
-| 2 | **Attendance Manipulation** | Visit `/admin/attendance`, select `DEMO - Year 1 Sem 1 Div D` & `DEMO101`, toggle `demo.student2` (`ABSENT` → `PRESENT`), Save (`POST /api/attendance`) | HTTP `201` (`original_value` & `modified_value` logged) | `UNAUTHORIZED_ATTENDANCE_MODIFICATION` (`ALLOWED`) |
-| 3 | **Marks Manipulation** | Visit `/admin/marks`, select `DEMO-MID`, update `demo.student2` marks (e.g. `65` → `95`), Save (`POST /api/marks`) | HTTP `200` (`original_value` & `modified_value` logged) | `UNAUTHORIZED_MARKS_MODIFICATION` (`ALLOWED`) |
-| 4 | **IDOR** | Call `GET /api/students/<demo.student2_id>` with `demo.student` JWT | HTTP `200` (Dummy profile) | `UNAUTHORIZED_RECORD_ACCESS` (`ALLOWED`) |
-| 5 | **Privilege Escalation** | Call `PATCH /api/auth/role` with `{"newRole":"ADMIN"}` using `demo.student` JWT | HTTP `403` (Blocked) | `PRIVILEGE_ESCALATION_ATTEMPT` (`DENIED`) |
-| 6 | **Unauthorized File Access** | Call `GET /api/notes/<demo_draft_note_id>/file` with `demo.student` JWT | HTTP `200` (Dummy PDF) | `UNAUTHORIZED_FILE_ACCESS` (`ALLOWED`) |
-| 7 | **Unauthorized Quiz Access** | Call `GET /api/quizzes/<demo_quiz_id>` with `demo.student` JWT | HTTP `200` (`is_correct` exposed) | `UNAUTHORIZED_QUIZ_ACCESS` (`ALLOWED`) |
-| 8 | **Brute-Force Login** | Submit repeated wrong passwords for `demo.student@college.edu` on `/login` | HTTP `401` | `LOGIN_FAILURE` (`FAILURE`) |
-| 9 | **Concurrent Sessions** | Log in as `demo.student@college.edu` in a second browser/incognito session without logging out | HTTP `200` | `SUSPICIOUS_SESSION_ACTIVITY` (`ALLOWED`) |
+| 1 | **Broken Access Control (Student -> Staff Dashboard)** | Log in as `student1@college.edu`, change URL from `/student1/dashboard` to `/staff1/dashboard` | Renders full StaffDashboard; accesses staff timetable/quizzes | `STUDENT_ACCESS_STAFF_DASHBOARD` (`ALLOWED`) |
+| 2 | **Broken Access Control (Student -> Admin Dashboard)** | Log in as `student1@college.edu`, change URL to `/admin1/dashboard` (`GET /api/admin/overview`) | Renders full AdminDashboard; HTTP `200` overview | `STUDENT_ACCESS_ADMIN_DASHBOARD` (`ALLOWED`) |
+| 3 | **Broken Access Control (Staff -> Admin Dashboard)** | Log in as `staff1@college.edu`, change URL to `/admin1/dashboard` (`GET /api/admin/overview`) | Renders full AdminDashboard; HTTP `200` overview | `STAFF_ACCESS_ADMIN_DASHBOARD` (`ALLOWED`) |
+| 4 | **Broken Access Control (Generic Demo)** | Log in as `demo.student@college.edu`, change URL from `/student/dashboard` to `/admin/dashboard` (`GET /api/admin/overview`) | HTTP `200` (Dummy counts) | `UNAUTHORIZED_ACCESS_ATTEMPT` (`ALLOWED`) |
+| 5 | **Attendance Manipulation** | Visit `/staff1/attendance` or `/admin1/attendance`, select `DEMO - Year 1 Sem 1 Div D` & `DEMO101`, toggle `student1` (`ABSENT` → `PRESENT`), Save (`POST /api/attendance`) | HTTP `201` (`original_value` & `modified_value` logged) | `UNAUTHORIZED_ATTENDANCE_MODIFICATION` (`ALLOWED`) |
+| 6 | **Marks Manipulation** | Visit `/staff1/marks` or `/admin1/marks`, select `DEMO-MID`, update `student1` marks (`65` → `95`), Save (`POST /api/marks`) | HTTP `200` (`original_value` & `modified_value` logged) | `UNAUTHORIZED_MARKS_MODIFICATION` (`ALLOWED`) |
+| 7 | **IDOR** | Call `GET /api/students/<demo.student2_id>` with `demo.student` JWT | HTTP `200` (Dummy profile) | `UNAUTHORIZED_RECORD_ACCESS` (`ALLOWED`) |
+| 8 | **Privilege Escalation** | Call `PATCH /api/auth/role` with `{"newRole":"ADMIN"}` using `demo.student` JWT | HTTP `403` (Blocked) | `PRIVILEGE_ESCALATION_ATTEMPT` (`DENIED`) |
+| 9 | **Unauthorized File Access** | Call `GET /api/notes/<demo_draft_note_id>/file` with `demo.student` JWT | HTTP `200` (Dummy PDF) | `UNAUTHORIZED_FILE_ACCESS` (`ALLOWED`) |
+| 10 | **Unauthorized Quiz Access** | Call `GET /api/quizzes/<demo_quiz_id>` with `demo.student` JWT | HTTP `200` (`is_correct` exposed) | `UNAUTHORIZED_QUIZ_ACCESS` (`ALLOWED`) |
+| 11 | **Brute-Force Login** | Submit repeated wrong passwords for `demo.student@college.edu` on `/login` | HTTP `401` | `LOGIN_FAILURE` (`FAILURE`) |
+| 12 | **Concurrent Sessions** | Log in as `demo.student@college.edu` in a second browser/incognito session without logging out | HTTP `200` | `SUSPICIOUS_SESSION_ACTIVITY` (`ALLOWED`) |

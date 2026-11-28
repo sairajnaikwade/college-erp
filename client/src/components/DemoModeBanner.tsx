@@ -1,10 +1,9 @@
 import React from 'react';
-import { AlertTriangle } from 'lucide-react';
 import { useDemoMode } from '../hooks/useDemoMode';
 
 /**
- * Displays a prominent warning banner whenever the backend reports
- * SOC_VULNERABLE_DEMO_MODE is active (development-only testing mode).
+ * Displays a small, unobtrusive neutral indicator when
+ * SOC_VULNERABLE_DEMO_MODE is active in local development.
  */
 export const DemoModeBanner: React.FC = () => {
   const { isDemoMode } = useDemoMode();
@@ -15,13 +14,10 @@ export const DemoModeBanner: React.FC = () => {
 
   return (
     <div
-      role="alert"
-      className="sticky top-0 z-50 w-full bg-amber-500 text-slate-950 border-b border-amber-600 px-4 py-1.5 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-sm"
+      aria-label="Local Demo Environment Indicator"
+      className="fixed bottom-3 right-3 z-40 px-2.5 py-0.5 rounded-full bg-surface-100/95 text-surface-600 border border-surface-300 text-[11px] font-medium tracking-wide shadow-xs pointer-events-none select-none"
     >
-      <AlertTriangle className="w-4 h-4 shrink-0 text-red-700" />
-      <span>
-        INTENTIONALLY VULNERABLE TESTING ENVIRONMENT (SOC_VULNERABLE_DEMO_MODE) — DUMMY DATA ONLY — DO NOT USE IN PRODUCTION
-      </span>
+      LOCAL DEMO
     </div>
   );
 };

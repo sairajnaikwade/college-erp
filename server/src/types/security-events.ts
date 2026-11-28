@@ -135,7 +135,10 @@ export type ActivityEventType =
   | 'PRIVILEGE_ESCALATION_ATTEMPT'
   | 'UNAUTHORIZED_FILE_ACCESS'
   | 'UNAUTHORIZED_QUIZ_ACCESS'
-  | 'SUSPICIOUS_SESSION_ACTIVITY';
+  | 'SUSPICIOUS_SESSION_ACTIVITY'
+  | 'STUDENT_ACCESS_STAFF_DASHBOARD'
+  | 'STUDENT_ACCESS_ADMIN_DASHBOARD'
+  | 'STAFF_ACCESS_ADMIN_DASHBOARD';
 
 // ─── Honeypot Event Types ─────────────────────────────────
 export type HoneypotEventType =

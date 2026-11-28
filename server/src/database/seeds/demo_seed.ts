@@ -270,6 +270,99 @@ export async function seedDemoData(): Promise<void> {
       );
     }
 
+    // 12. Dedicated SOC Demo Role-Switch Accounts (student1, staff1, admin1)
+    const student1Hash = await hashPassword('Student1@123');
+    const staff1Hash = await hashPassword('Staff1@123');
+    const admin1Hash = await hashPassword('Admin1@123');
+
+    await client.query(
+      `
+      INSERT INTO users (username, email, password_hash, role, account_status, first_name, last_name, department_id)
+      VALUES ('admin1', 'admin1@college.edu', $1, 'ADMIN', 'ACTIVE', 'Admin', 'One', $2)
+      ON CONFLICT (email) DO UPDATE
+        SET password_hash = EXCLUDED.password_hash, role = 'ADMIN', account_status = 'ACTIVE', department_id = EXCLUDED.department_id;
+      `,
+      [admin1Hash, demoDeptId]
+    );
+
+    const staff1UserRes = await client.query(
+      `
+      INSERT INTO users (username, email, password_hash, role, account_status, first_name, last_name, department_id)
+      VALUES ('staff1', 'staff1@college.edu', $1, 'STAFF', 'ACTIVE', 'Staff', 'One', $2)
+      ON CONFLICT (email) DO UPDATE
+        SET password_hash = EXCLUDED.password_hash, role = 'STAFF', account_status = 'ACTIVE', department_id = EXCLUDED.department_id
+      RETURNING id;
+      `,
+      [staff1Hash, demoDeptId]
+    );
+    const staff1RowRes = await client.query(
+      `
+      INSERT INTO staff (user_id, employee_id, designation)
+      VALUES ($1, 'DEMO-EMP-101', 'Demo Staff One')
+      ON CONFLICT (user_id) DO UPDATE
+        SET designation = EXCLUDED.designation
+      RETURNING id;
+      `,
+      [staff1UserRes.rows[0].id as string]
+    );
+    await client.query(
+      `
+      INSERT INTO staff_subjects (staff_id, subject_id)
+      VALUES ($1, $2)
+      ON CONFLICT (staff_id, subject_id) DO NOTHING;
+      `,
+      [staff1RowRes.rows[0].id as string, demoSubjectId]
+    );
+
+    const student1UserRes = await client.query(
+      `
+      INSERT INTO users (username, email, password_hash, role, account_status, first_name, last_name, department_id)
+      VALUES ('student1', 'student1@college.edu', $1, 'STUDENT', 'ACTIVE', 'Student', 'One', $2)
+      ON CONFLICT (email) DO UPDATE
+        SET password_hash = EXCLUDED.password_hash, role = 'STUDENT', account_status = 'ACTIVE', department_id = EXCLUDED.department_id
+      RETURNING id;
+      `,
+      [student1Hash, demoDeptId]
+    );
+    const student1RowRes = await client.query(
+      `
+      INSERT INTO students (user_id, student_roll_number, enrollment_number, year, semester, division)
+      VALUES ($1, 'DEMO-2026-101', 'DEMO-STU-101', 1, 1, 'D')
+      ON CONFLICT (user_id) DO UPDATE
+        SET student_roll_number = EXCLUDED.student_roll_number, enrollment_number = EXCLUDED.enrollment_number
+      RETURNING id;
+      `,
+      [student1UserRes.rows[0].id as string]
+    );
+    const student1Id = student1RowRes.rows[0].id as string;
+    await client.query(
+      `
+      INSERT INTO student_classes (student_id, class_id, academic_year)
+      VALUES ($1, $2, '2026-2027')
+      ON CONFLICT (student_id, class_id, academic_year) DO NOTHING;
+      `,
+      [student1Id, demoClassId]
+    );
+
+    // Seed linked attendance (ABSENT) and marks (65.00) for student1 under DEMO101 / DEMO-MID
+    await client.query(
+      `
+      INSERT INTO attendance (student_id, class_id, subject_id, marked_by, attendance_date, status, remarks)
+      VALUES ($1, $2, $3, $4, CURRENT_DATE, 'ABSENT', 'Synthetic demo attendance for student1')
+      ON CONFLICT (student_id, subject_id, attendance_date) DO NOTHING;
+      `,
+      [student1Id, demoClassId, demoSubjectId, staff1RowRes.rows[0].id as string]
+    );
+
+    await client.query(
+      `
+      INSERT INTO student_marks (student_id, component_id, marks_obtained, status, remarks, entered_by)
+      VALUES ($1, $2, 65.00, 'PUBLISHED', 'Synthetic demo marks for student1', $3)
+      ON CONFLICT (student_id, component_id) DO NOTHING;
+      `,
+      [student1Id, demoCompId, staff1RowRes.rows[0].id as string]
+    );
+
     await client.query('COMMIT');
     logger.info('Isolated vulnerable-demo seeding completed successfully.');
   } catch (error) {
