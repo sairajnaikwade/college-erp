@@ -48,20 +48,37 @@ export type SocActionResponse = SocActionSuccessResponse | SocActionFailureRespo
 export class SocResponseService {
   /**
    * Validates that the requested website ID belongs to this ERP configuration.
+   *
+   * Security Invariants:
+   * 1. If SOC_COPILOT_WEBSITE_ID is explicitly configured, accept ONLY the exact configured
+   *    ID or IDs in its comma-separated list (compared case-insensitively after trimming).
+   * 2. Zero hardcoded IDs appended when an explicit environment configuration exists.
+   * 3. If SOC_COPILOT_WEBSITE_ID is missing or empty, fail closed by default.
+   * 4. Development-only fallback requires ALLOW_DEV_WEBSITE_FALLBACK=true and is strictly
+   *    forbidden in production or staging.
    */
   public isWebsiteIdValid(requestWebsiteId: string): boolean {
     if (!requestWebsiteId || typeof requestWebsiteId !== 'string') return false;
     const reqClean = requestWebsiteId.trim().toUpperCase();
-    const configured = env.socCopilotWebsiteId;
 
-    const allowed = configured.includes(',')
-      ? configured.split(',').map((w) => w.trim().toUpperCase())
-      : [configured.trim().toUpperCase()];
+    // Read explicit environment variable
+    const rawConfig = (process.env.SOC_COPILOT_WEBSITE_ID || '').trim();
 
-    // Support standard production, staging, and demo website identifiers
-    allowed.push('ERP-COLLEGE-PROD', 'ERP-COLLEGE-STAGING', 'WEB-001', 'WEB-002');
+    if (rawConfig) {
+      const allowed = rawConfig
+        .split(',')
+        .map((w) => w.trim().toUpperCase())
+        .filter(Boolean);
+      return allowed.includes(reqClean);
+    }
 
-    return allowed.includes(reqClean);
+    // Fail closed by default if SOC_COPILOT_WEBSITE_ID is not configured.
+    // Development fallback is ONLY allowed in local dev mode when explicitly enabled.
+    if (env.isDevelopment && !env.isStaging && process.env.ALLOW_DEV_WEBSITE_FALLBACK === 'true') {
+      return ['ERP-COLLEGE-DEV', 'WEB-001'].includes(reqClean);
+    }
+
+    return false;
   }
 
   /**
@@ -135,7 +152,33 @@ export class SocResponseService {
     }
 
     // 4. Resolve the user using external user ID mapping
-    const user: UserRow | null = await userRepository.findAccountByExternalId(externalUserId);
+    let user: UserRow | null = null;
+    try {
+      user = await userRepository.findAccountByExternalId(externalUserId);
+    } catch (err: any) {
+      if (err.message?.includes('Ambiguous')) {
+        await socResponseRepository.recordAudit({
+          responseId,
+          websiteId,
+          action: 'BLOCK_USER',
+          externalUserId,
+          reason,
+          severity,
+          status: 'FAILED',
+          failureReason: err.message,
+          requestTimestamp: issuedAt,
+        });
+
+        return {
+          success: false,
+          response_id: responseId,
+          status: 'FAILED',
+          message: err.message,
+        };
+      }
+      throw err;
+    }
+
     if (!user) {
       await socResponseRepository.recordAudit({
         responseId,
@@ -399,7 +442,33 @@ export class SocResponseService {
     }
 
     // 4. Resolve the user using external user ID mapping
-    const user: UserRow | null = await userRepository.findAccountByExternalId(externalUserId);
+    let user: UserRow | null = null;
+    try {
+      user = await userRepository.findAccountByExternalId(externalUserId);
+    } catch (err: any) {
+      if (err.message?.includes('Ambiguous')) {
+        await socResponseRepository.recordAudit({
+          responseId,
+          websiteId,
+          action: 'UNBLOCK_USER',
+          externalUserId,
+          reason,
+          severity,
+          status: 'FAILED',
+          failureReason: err.message,
+          requestTimestamp: issuedAt,
+        });
+
+        return {
+          success: false,
+          response_id: responseId,
+          status: 'FAILED',
+          message: err.message,
+        };
+      }
+      throw err;
+    }
+
     if (!user) {
       await socResponseRepository.recordAudit({
         responseId,

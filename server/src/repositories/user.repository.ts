@@ -1,6 +1,7 @@
 import { getPool } from '../config/database';
 import { AccountStatus } from '../types/common';
 import { UserRole } from '../types/security-events';
+import { ApiError } from '../utils/api-error';
 
 export interface UserRow {
   id: string;
@@ -37,59 +38,84 @@ export class UserRepository {
   /**
    * Resolves an ERP user by external identifier (student roll number, enrollment number,
    * staff employee ID, username, email, or internal UUID).
+   *
+   * Security & Integrity Rules:
+   * 1. Evaluates exact matches first.
+   * 2. If no exact match, evaluates safe normalized matches (permitted separators: -, _, space).
+   * 3. Zero substring / partial wildcards (no ILIKE '%').
+   * 4. Deduplicates multiple rows belonging to the same underlying user ID.
+   * 5. If exactly 1 distinct user matches: returns that user.
+   * 6. If > 1 distinct users match: throws ApiError.badRequest('Ambiguous external user identifier...').
+   * 7. If 0 users match: returns null.
    */
   public async findAccountByExternalId(externalId: string): Promise<UserRow | null> {
     const cleanId = (externalId || '').trim();
     if (!cleanId) return null;
 
     const pool = getPool();
-    const query = `
-      SELECT u.*
+
+    // ── Phase 1: Exact Identifier Match ─────────────────────────────────────
+    const exactQuery = `
+      SELECT DISTINCT u.*
       FROM users u
       LEFT JOIN students s ON u.id = s.user_id
       LEFT JOIN staff st ON u.id = st.user_id
       WHERE 
-        -- 1. Exact match on student enrollment or roll number
         LOWER(s.enrollment_number) = LOWER($1)
         OR LOWER(s.student_roll_number) = LOWER($1)
-        -- 2. Alphanumeric normalized match (e.g. STU1024 matching STU-1024 or DEMO-STU-1024)
-        OR REPLACE(REPLACE(REPLACE(LOWER(s.enrollment_number), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
-        OR REPLACE(REPLACE(REPLACE(LOWER(s.student_roll_number), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
-        OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(s.enrollment_number), 'demo', ''), '-', ''), '_', ''), ' ') = REPLACE(REPLACE(REPLACE(REPLACE(LOWER($1), 'demo', ''), '-', ''), '_', ''), ' ')
-        -- 3. Prefix / partial match on student enrollment
-        OR LOWER(s.enrollment_number) = LOWER('DEMO-' || $1)
-        OR LOWER('DEMO-' || s.enrollment_number) = LOWER($1)
-        OR s.enrollment_number ILIKE '%' || $1
-        -- 4. Exact or normalized match on staff employee_id
         OR LOWER(st.employee_id) = LOWER($1)
-        OR REPLACE(REPLACE(REPLACE(LOWER(st.employee_id), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
-        OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(st.employee_id), 'demo', ''), '-', ''), '_', ''), ' ') = REPLACE(REPLACE(REPLACE(REPLACE(LOWER($1), 'demo', ''), '-', ''), '_', ''), ' ')
-        OR LOWER(st.employee_id) = LOWER('DEMO-' || $1)
-        OR LOWER('DEMO-' || st.employee_id) = LOWER($1)
-        OR st.employee_id ILIKE '%' || $1
-        -- 5. Match on username or email
         OR LOWER(u.username) = LOWER($1)
-        OR REPLACE(REPLACE(REPLACE(LOWER(u.username), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
         OR LOWER(u.email) = LOWER($1)
-        OR LOWER(u.email) LIKE LOWER($1 || '@%')
-        -- 6. Match on UUID if valid UUID format
-        OR (CASE WHEN $1 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN u.id = $1::uuid ELSE false END)
-      ORDER BY 
-        CASE 
-          WHEN LOWER(s.enrollment_number) = LOWER($1) THEN 1
-          WHEN LOWER(st.employee_id) = LOWER($1) THEN 2
-          WHEN LOWER(u.username) = LOWER($1) THEN 3
-          WHEN LOWER(u.email) = LOWER($1) THEN 4
-          WHEN REPLACE(REPLACE(LOWER(s.enrollment_number), '-', ''), '_', '') = REPLACE(REPLACE(LOWER($1), '-', ''), '_', '') THEN 5
-          WHEN REPLACE(REPLACE(LOWER(st.employee_id), '-', ''), '_', '') = REPLACE(REPLACE(LOWER($1), '-', ''), '_', '') THEN 6
-          WHEN s.enrollment_number ILIKE '%' || $1 THEN 7
-          WHEN st.employee_id ILIKE '%' || $1 THEN 8
-          ELSE 9
-        END
-      LIMIT 1;
+        OR (CASE WHEN $1 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN u.id = $1::uuid ELSE false END);
     `;
-    const res = await pool.query<UserRow>(query, [cleanId]);
-    return res.rows[0] || null;
+
+    const exactRes = await pool.query<UserRow>(exactQuery, [cleanId]);
+    const distinctExact = Array.from(new Map(exactRes.rows.map((u) => [u.id, u])).values());
+
+    if (distinctExact.length === 1) {
+      return distinctExact[0];
+    }
+
+    if (distinctExact.length > 1) {
+      throw ApiError.badRequest(
+        `Ambiguous external user identifier: ${distinctExact.length} distinct accounts match '${cleanId}' exactly.`
+      );
+    }
+
+    // ── Phase 2: Safe Normalized Identifier Match ────────────────────────────
+    // Only strip permitted separators: hyphens, underscores, and whitespace.
+    // Preserve all alphanumeric characters and meaningful prefixes.
+    const normalized = cleanId.toLowerCase().replace(/[-_ ]/g, '');
+    if (!normalized || normalized.length < 2) {
+      return null;
+    }
+
+    const normQuery = `
+      SELECT DISTINCT u.*
+      FROM users u
+      LEFT JOIN students s ON u.id = s.user_id
+      LEFT JOIN staff st ON u.id = st.user_id
+      WHERE 
+        REGEXP_REPLACE(LOWER(s.enrollment_number), '[-_ ]', '', 'g') = $1
+        OR REGEXP_REPLACE(LOWER(s.student_roll_number), '[-_ ]', '', 'g') = $1
+        OR REGEXP_REPLACE(LOWER(st.employee_id), '[-_ ]', '', 'g') = $1
+        OR REGEXP_REPLACE(LOWER(u.username), '[-_ ]', '', 'g') = $1;
+    `;
+
+    const normRes = await pool.query<UserRow>(normQuery, [normalized]);
+    const distinctNorm = Array.from(new Map(normRes.rows.map((u) => [u.id, u])).values());
+
+    if (distinctNorm.length === 1) {
+      return distinctNorm[0];
+    }
+
+    if (distinctNorm.length > 1) {
+      throw ApiError.badRequest(
+        `Ambiguous external user identifier: ${distinctNorm.length} distinct accounts normalize to '${cleanId}'.`
+      );
+    }
+
+    return null;
   }
 
   /**

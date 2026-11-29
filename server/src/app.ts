@@ -45,20 +45,17 @@ app.use(cors({
 // ─── Request Logging ─────────────────────────────────────
 app.use(morgan(env.isDevelopment ? 'dev' : 'combined'));
 
-// ─── Raw Body Capture (required for SOC response HMAC verification) ─
-// Must be registered BEFORE express.json() so chunks are still available.
-app.use('/api/soc/response', (req, _res, next) => {
-  const chunks: Buffer[] = [];
-  req.on('data', (chunk: Buffer) => chunks.push(chunk));
-  req.on('end', () => {
-    (req as unknown as Record<string, unknown>).rawBody = Buffer.concat(chunks);
-    next();
-  });
-  req.on('error', next);
-});
-
-// ─── Body Parsing ────────────────────────────────────────
-app.use(express.json({ limit: '10mb' }));
+// ─── Body Parsing & Raw Body Capture for HMAC Verification ─────────
+// Captures exact raw Buffer on req.rawBody via the verify callback without
+// consuming or starving the incoming request stream.
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req: any, _res, buf: Buffer) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // ─── Health Probes (Unthrottled & Unauthenticated for Render) ─
