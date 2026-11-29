@@ -31,8 +31,11 @@ export function verifySocResponseSignature(
     }
 
     // 1. Extract required headers (case-insensitive in Express)
-    const timestamp = (req.headers['x-soc-timestamp'] as string) || '';
-    const signature = (req.headers['x-soc-signature'] as string) || '';
+    const rawTimestamp = (req.headers['x-soc-timestamp'] as string) || '';
+    const rawSignature = (req.headers['x-soc-signature'] as string) || '';
+
+    const timestamp = rawTimestamp.trim();
+    const signature = rawSignature.trim();
 
     if (!timestamp || !signature) {
       throw ApiError.unauthorized(
@@ -41,16 +44,25 @@ export function verifySocResponseSignature(
     }
 
     // 2. Timestamp validity / replay protection (5-minute window)
-    const reqTime = new Date(timestamp).getTime();
-    if (isNaN(reqTime)) {
-      throw ApiError.badRequest('Invalid X-SOC-Timestamp header. Expected valid ISO 8601 string.');
+    // Contract expects Unix epoch seconds (e.g. 1764402800)
+    let reqTimeMs: number;
+    if (/^\d+(\.\d+)?$/.test(timestamp)) {
+      const num = parseFloat(timestamp);
+      // If seconds (< 1e11, i.e. before year 5138), convert to milliseconds
+      reqTimeMs = num < 1e11 ? Math.floor(num * 1000) : Math.floor(num);
+    } else {
+      reqTimeMs = new Date(timestamp).getTime();
+    }
+
+    if (isNaN(reqTimeMs)) {
+      throw ApiError.badRequest('Invalid X-SOC-Timestamp header. Expected Unix epoch seconds.');
     }
 
     const now = Date.now();
-    if (Math.abs(now - reqTime) > MAX_TIMESTAMP_SKEW_MS) {
+    if (Math.abs(now - reqTimeMs) > MAX_TIMESTAMP_SKEW_MS) {
       logger.warn(
         `[SOC-RESPONSE] Timestamp expired or outside 5-minute validity window. Request time: ${new Date(
-          reqTime
+          reqTimeMs
         ).toISOString()}, Server time: ${new Date(now).toISOString()}`
       );
       throw ApiError.unauthorized(
@@ -67,15 +79,15 @@ export function verifySocResponseSignature(
     // 4. Construct canonical message: timestamp + "." + exact_raw_request_body
     const canonicalMessage = `${timestamp}.${rawBodyString}`;
 
-    // 5. Compute expected HMAC-SHA256 signature using response_secret
+    // 5. Compute expected hexadecimal HMAC-SHA256 signature using response_secret
     const expectedSignature = crypto
       .createHmac('sha256', responseSecret)
-      .update(canonicalMessage)
+      .update(canonicalMessage, 'utf8')
       .digest('hex');
 
     // 6. Timing-safe constant-time comparison
-    const sigBuffer = Buffer.from(signature.toLowerCase().trim());
-    const expectedSigBuffer = Buffer.from(expectedSignature.toLowerCase().trim());
+    const sigBuffer = Buffer.from(signature.toLowerCase(), 'utf8');
+    const expectedSigBuffer = Buffer.from(expectedSignature.toLowerCase(), 'utf8');
 
     if (
       sigBuffer.length !== expectedSigBuffer.length ||

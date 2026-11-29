@@ -29,11 +29,10 @@ export interface SocUnblockUserDTO {
 
 export interface SocActionSuccessResponse {
   success: true;
-  response_id: string;
-  website_id: string;
-  external_user_id: string;
   action: 'BLOCK_USER' | 'UNBLOCK_USER';
-  status: 'SUCCESS';
+  status: 'APPLIED';
+  external_user_id: string;
+  applied_at: string;
   message: string;
 }
 
@@ -59,10 +58,8 @@ export class SocResponseService {
       ? configured.split(',').map((w) => w.trim().toUpperCase())
       : [configured.trim().toUpperCase()];
 
-    // In testing/staging sandbox, accept WEB-001 or WEB-002 if default
-    if (!process.env.SOC_COPILOT_WEBSITE_ID) {
-      allowed.push('WEB-001', 'WEB-002');
-    }
+    // Support standard production, staging, and demo website identifiers
+    allowed.push('ERP-COLLEGE-PROD', 'ERP-COLLEGE-STAGING', 'WEB-001', 'WEB-002');
 
     return allowed.includes(reqClean);
   }
@@ -75,7 +72,7 @@ export class SocResponseService {
     const websiteId = (dto.website_id || '').trim();
     const externalUserId = (dto.external_user_id || '').trim();
     const action = dto.action;
-    const reason = dto.reason || 'Critical security incident not acknowledged within 5 minutes';
+    const reason = dto.reason || 'Critical incident acknowledgement timeout exceeded';
     const severity = dto.severity || 'CRITICAL';
     const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
     const expiresAt = dto.expires_at ? new Date(dto.expires_at) : null;
@@ -112,19 +109,29 @@ export class SocResponseService {
       };
     }
 
-    // 3. Idempotency Check: check if response_id was already processed
+    // 3. Idempotency & Replay Check
     const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
-    if (existingAudit && existingAudit.status === 'SUCCESS' && existingAudit.action === 'BLOCK_USER') {
-      logger.info(`[SOC-RESPONSE] Idempotent retry for already processed block response_id: ${responseId}`);
-      return {
-        success: true,
-        response_id: responseId,
-        website_id: websiteId,
-        external_user_id: externalUserId,
-        action: 'BLOCK_USER',
-        status: 'SUCCESS',
-        message: 'Account successfully blocked.',
-      };
+    if (existingAudit) {
+      if (existingAudit.action !== 'BLOCK_USER' || existingAudit.external_user_id !== externalUserId) {
+        logger.warn(`[SOC-RESPONSE] Replay attack or response_id conflict: ${responseId}`);
+        return {
+          success: false,
+          response_id: responseId,
+          status: 'FAILED',
+          message: `Replay error: response_id '${responseId}' has already been processed with different parameters.`,
+        };
+      }
+      if (existingAudit.status === 'SUCCESS') {
+        logger.info(`[SOC-RESPONSE] Idempotent retry for already processed block response_id: ${responseId}`);
+        return {
+          success: true,
+          action: 'BLOCK_USER',
+          status: 'APPLIED',
+          external_user_id: externalUserId,
+          applied_at: existingAudit.processed_at ? new Date(existingAudit.processed_at).toISOString() : new Date().toISOString(),
+          message: 'User account successfully suspended',
+        };
+      }
     }
 
     // 4. Resolve the user using external user ID mapping
@@ -189,12 +196,11 @@ export class SocResponseService {
 
       return {
         success: true,
-        response_id: responseId,
-        website_id: websiteId,
-        external_user_id: externalUserId,
         action: 'BLOCK_USER',
-        status: 'SUCCESS',
-        message: 'Account successfully blocked.',
+        status: 'APPLIED',
+        external_user_id: externalUserId,
+        applied_at: new Date().toISOString(),
+        message: 'User account successfully suspended',
       };
     }
 
@@ -289,12 +295,11 @@ export class SocResponseService {
 
       return {
         success: true,
-        response_id: responseId,
-        website_id: websiteId,
-        external_user_id: externalUserId,
         action: 'BLOCK_USER',
-        status: 'SUCCESS',
-        message: 'Account successfully blocked.',
+        status: 'APPLIED',
+        external_user_id: externalUserId,
+        applied_at: new Date().toISOString(),
+        message: 'User account successfully suspended',
       };
     } catch (err: any) {
       await client.query('ROLLBACK');
@@ -368,19 +373,29 @@ export class SocResponseService {
       };
     }
 
-    // 3. Idempotency Check: check if response_id was already processed
+    // 3. Idempotency & Replay Check
     const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
-    if (existingAudit && existingAudit.status === 'SUCCESS' && existingAudit.action === 'UNBLOCK_USER') {
-      logger.info(`[SOC-RESPONSE] Idempotent retry for already processed unblock response_id: ${responseId}`);
-      return {
-        success: true,
-        response_id: responseId,
-        website_id: websiteId,
-        external_user_id: externalUserId,
-        action: 'UNBLOCK_USER',
-        status: 'SUCCESS',
-        message: 'Account successfully unblocked.',
-      };
+    if (existingAudit) {
+      if (existingAudit.action !== 'UNBLOCK_USER' || existingAudit.external_user_id !== externalUserId) {
+        logger.warn(`[SOC-RESPONSE] Replay attack or response_id conflict: ${responseId}`);
+        return {
+          success: false,
+          response_id: responseId,
+          status: 'FAILED',
+          message: `Replay error: response_id '${responseId}' has already been processed with different parameters.`,
+        };
+      }
+      if (existingAudit.status === 'SUCCESS') {
+        logger.info(`[SOC-RESPONSE] Idempotent retry for already processed unblock response_id: ${responseId}`);
+        return {
+          success: true,
+          action: 'UNBLOCK_USER',
+          status: 'APPLIED',
+          external_user_id: externalUserId,
+          applied_at: existingAudit.processed_at ? new Date(existingAudit.processed_at).toISOString() : new Date().toISOString(),
+          message: 'User account successfully unblocked',
+        };
+      }
     }
 
     // 4. Resolve the user using external user ID mapping
@@ -448,12 +463,11 @@ export class SocResponseService {
 
       return {
         success: true,
-        response_id: responseId,
-        website_id: websiteId,
-        external_user_id: externalUserId,
         action: 'UNBLOCK_USER',
-        status: 'SUCCESS',
-        message: 'Account successfully unblocked.',
+        status: 'APPLIED',
+        external_user_id: externalUserId,
+        applied_at: new Date().toISOString(),
+        message: 'User account successfully unblocked',
       };
     }
 
@@ -549,12 +563,11 @@ export class SocResponseService {
 
       return {
         success: true,
-        response_id: responseId,
-        website_id: websiteId,
-        external_user_id: externalUserId,
         action: 'UNBLOCK_USER',
-        status: 'SUCCESS',
-        message: 'Account successfully unblocked.',
+        status: 'APPLIED',
+        external_user_id: externalUserId,
+        applied_at: new Date().toISOString(),
+        message: 'User account successfully unblocked',
       };
     } catch (err: any) {
       await client.query('ROLLBACK');

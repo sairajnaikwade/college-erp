@@ -88,7 +88,7 @@ export const env: EnvironmentConfig = {
     return (process.env.SOC_COPILOT_SECRET || '').trim();
   },
   get socResponseSecret(): string {
-    return (process.env.SOC_RESPONSE_SECRET || process.env.SOC_COPILOT_SECRET || '').trim();
+    return (process.env.SOC_RESPONSE_SECRET || '').trim();
   },
   get socCopilotWebsiteId(): string {
     return (process.env.SOC_COPILOT_WEBSITE_ID || 'WEB-001').trim();
