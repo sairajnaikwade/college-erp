@@ -178,6 +178,10 @@ class TelemetryService {
         'STUDENT_ACCESS_STAFF_DASHBOARD',
         'STUDENT_ACCESS_ADMIN_DASHBOARD',
         'STAFF_ACCESS_ADMIN_DASHBOARD',
+        'FEE_STATUS_TAMPERING',
+        'PAYMENT_TAMPERING',
+        'SUSPICIOUS_BULK_DOWNLOAD',
+        'CONFIDENTIAL_DOCUMENT_ACCESS',
       ].includes(event.event_type)
     ) {
       socCopilotService.sendSecurityEvent(event).catch((err) => {

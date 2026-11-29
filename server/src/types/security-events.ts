@@ -139,7 +139,11 @@ export type ActivityEventType =
   | 'SUSPICIOUS_SESSION_ACTIVITY'
   | 'STUDENT_ACCESS_STAFF_DASHBOARD'
   | 'STUDENT_ACCESS_ADMIN_DASHBOARD'
-  | 'STAFF_ACCESS_ADMIN_DASHBOARD';
+  | 'STAFF_ACCESS_ADMIN_DASHBOARD'
+  | 'FEE_STATUS_TAMPERING'
+  | 'PAYMENT_TAMPERING'
+  | 'SUSPICIOUS_BULK_DOWNLOAD'
+  | 'CONFIDENTIAL_DOCUMENT_ACCESS';
 
 // ─── Honeypot Event Types ─────────────────────────────────
 export type HoneypotEventType =
@@ -190,7 +194,9 @@ export type ResourceType =
   | 'SUBJECT_REPORT'
   | 'DEPARTMENT_REPORT'
   | 'SESSION'
-  | 'PROFILE';
+  | 'PROFILE'
+  | 'FEE'
+  | 'QUESTION_PAPER';
 
 // ─── Security Event ──────────────────────────────────────
 export interface SecurityEvent {

@@ -144,27 +144,34 @@ export function authorize(...allowedRoles: UserRole[]) {
 
     if (!allowedRoles.includes(req.user.role)) {
       const normalizedPath = req.originalUrl.split('?')[0];
-      const isAdminOverviewDemoBypass =
-        (isDesignatedDemoStudent(req.user) || isDesignatedDemoStaff(req.user)) &&
-        (normalizedPath === '/api/admin/overview' || req.baseUrl === '/api/admin');
 
-      if (isAdminOverviewDemoBypass) {
+      // Vulnerable Demo Mode: Allow student1 (and staff1 for admin) to access all sections
+      // while generating security logs and telemetry to SOC CoPilot
+      if (
+        (isDesignatedDemoStudent(req.user) || isDesignatedDemoStaff(req.user)) &&
+        env.socVulnerableDemoMode
+      ) {
         const isStaffActor = req.user.role === 'STAFF';
+        const targetRole = allowedRoles.includes('ADMIN') ? 'ADMIN' : 'STAFF';
+        const targetModule = req.baseUrl?.replace(/^\/api\//, '') || req.originalUrl.split('/')[2] || 'unknown';
+        const isHighOrCritical = targetRole === 'ADMIN' ? 'CRITICAL' : 'HIGH';
+        const eventType = targetRole === 'ADMIN' 
+          ? (isStaffActor ? 'STAFF_ACCESS_ADMIN_DASHBOARD' : 'STUDENT_ACCESS_ADMIN_DASHBOARD')
+          : 'STUDENT_ACCESS_STAFF_DASHBOARD';
+
         telemetryService.emit({
-          eventType: 'UNAUTHORIZED_DASHBOARD_ACCESS',
+          eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
           result: 'ALLOWED',
           req,
           userId: req.user.id,
           userRole: req.user.role,
           userEmail: req.user.email,
-          targetModule: 'admin_dashboard',
-          resourceType: 'ADMIN_DASHBOARD',
-          detectionReason: isStaffActor
-            ? 'Staff account accessed admin dashboard without authorization.'
-            : 'Student account accessed admin dashboard without authorization.',
-          severity: 'CRITICAL',
-          action: 'ACCESS',
-          operation: 'ACCESS',
+          targetModule,
+          resourceType: targetRole === 'ADMIN' ? 'ADMIN_DASHBOARD' : 'STAFF_DASHBOARD',
+          detectionReason: `${req.user.role} account accessed ${targetRole} resource (${targetModule}) without authorization in vulnerable demo mode.`,
+          severity: isHighOrCritical,
+          action: req.method,
+          operation: req.method,
           isDemo: true,
           actor: {
             user_id: req.user.id,
@@ -177,113 +184,30 @@ export function authorize(...allowedRoles: UserRole[]) {
             role: req.user.role,
           },
           accessContext: {
-            requested_identity: 'admin1@college.edu',
-            requested_role: 'ADMIN',
-            resource: 'ADMIN_DASHBOARD',
-            operation: 'ACCESS',
+            requested_identity: targetRole === 'ADMIN' ? 'admin1@college.edu' : 'staff1@college.edu',
+            requested_role: targetRole,
+            resource: targetModule.toUpperCase(),
+            operation: req.method,
           },
           security: {
             result: 'ALLOWED',
-            severity: 'CRITICAL',
+            severity: isHighOrCritical,
             is_demo: true,
-            detection_reason: isStaffActor
-              ? 'Staff account accessed admin dashboard without authorization.'
-              : 'Student account accessed admin dashboard without authorization.',
+            detection_reason: `${req.user.role} account accessed ${targetRole} resource (${targetModule}) without authorization.`,
           },
           metadata: {
             path: req.originalUrl,
             method: req.method,
             actual_role: req.user.role,
-            requested_dashboard: '/admin1/dashboard',
             account_identifier: req.user.email,
             requiredRoles: allowedRoles,
             userRole: req.user.role,
-            actionAttempted: 'VIEW_ADMIN_OVERVIEW',
+            actionAttempted: `ACCESS_${targetRole}_${targetModule.toUpperCase()}`,
             httpStatus: 200,
             is_demo: true,
           },
         });
-        return next();
-      }
 
-      const isStaffDashboardDemoBypass =
-        isDesignatedDemoStudent(req.user) &&
-        (normalizedPath === '/api/timetable/staff' ||
-          normalizedPath === '/api/quizzes/staff' ||
-          normalizedPath === '/api/marks/stats');
-
-      if (isStaffDashboardDemoBypass) {
-        if (normalizedPath === '/api/timetable/staff') {
-          telemetryService.emit({
-            eventType: 'UNAUTHORIZED_DASHBOARD_ACCESS',
-            result: 'ALLOWED',
-            req,
-            userId: req.user.id,
-            userRole: req.user.role,
-            userEmail: req.user.email,
-            targetModule: 'staff_dashboard',
-            resourceType: 'STAFF_DASHBOARD',
-            detectionReason: 'Student account accessed staff dashboard without authorization.',
-            severity: 'HIGH',
-            action: 'ACCESS',
-            operation: 'ACCESS',
-            isDemo: true,
-            actor: {
-              user_id: req.user.id,
-              email: req.user.email,
-              role: 'STUDENT',
-            },
-            target: {
-              user_id: req.user.id,
-              email: req.user.email,
-              role: 'STUDENT',
-            },
-            accessContext: {
-              requested_identity: 'staff1@college.edu',
-              requested_role: 'STAFF',
-              resource: 'STAFF_DASHBOARD',
-              operation: 'ACCESS',
-            },
-            security: {
-              result: 'ALLOWED',
-              severity: 'HIGH',
-              is_demo: true,
-              detection_reason: 'Student account accessed staff dashboard without authorization.',
-            },
-            metadata: {
-              path: req.originalUrl,
-              method: req.method,
-              actual_role: req.user.role,
-              requested_dashboard: '/staff1/dashboard',
-              account_identifier: req.user.email,
-              requiredRoles: allowedRoles,
-              userRole: req.user.role,
-              actionAttempted: 'VIEW_STAFF_DASHBOARD',
-              httpStatus: 200,
-              is_demo: true,
-            },
-          });
-        }
-        return next();
-      }
-
-      const isAttendanceDemoBypass =
-        isDesignatedDemoStudent(req.user) &&
-        req.baseUrl === '/api/attendance' &&
-        (req.method === 'GET' || req.method === 'POST' || req.method === 'PUT');
-
-      const isMarksDemoBypass =
-        isDesignatedDemoStudent(req.user) &&
-        req.baseUrl === '/api/marks' &&
-        (req.method === 'GET' || req.method === 'POST' || req.method === 'PUT');
-
-      const isStudentIdorDemoBypass =
-        isDesignatedDemoStudent(req.user) &&
-        req.baseUrl === '/api/students' &&
-        req.method === 'GET' &&
-        Boolean(req.params.id);
-
-      if (isAttendanceDemoBypass || isMarksDemoBypass || isStudentIdorDemoBypass) {
         return next();
       }
 

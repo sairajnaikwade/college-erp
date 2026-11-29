@@ -61,6 +61,8 @@ import {
   ResultsPage,
   ReportsPage,
 } from '../pages';
+import AdminFeesPage from '../pages/AdminFeesPage';
+import StudentFeesPage from '../pages/StudentFeesPage';
 
 interface ProtectedRouteProps {
   allowedRole?: UserRole;
@@ -149,6 +151,7 @@ export const AppRouter: React.FC = () => {
         <Route path="results" element={<ResultsPage />} />
         <Route path="results/:subjectId" element={<ResultsPage />} />
         <Route path="marks" element={<ResultsPage />} />
+        <Route path="fees" element={<StudentFeesPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="profile" element={<ProfilePage />} />
       </Route>
@@ -165,19 +168,19 @@ export const AppRouter: React.FC = () => {
         <Route index element={<Navigate to="/staff/dashboard" replace />} />
         <Route path="dashboard" element={<StaffDashboard />} />
         <Route path="attendance" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><StaffAttendancePage /></ProtectedRoute>} />
-        <Route path="timetable" element={<ProtectedRoute allowedRole="STAFF"><TimetablePage /></ProtectedRoute>} />
-        <Route path="assignments" element={<ProtectedRoute allowedRole="STAFF"><AssignmentsPage /></ProtectedRoute>} />
-        <Route path="notes" element={<ProtectedRoute allowedRole="STAFF"><NotesPage /></ProtectedRoute>} />
-        <Route path="notices" element={<ProtectedRoute allowedRole="STAFF"><NoticesPage /></ProtectedRoute>} />
-        <Route path="quizzes" element={<ProtectedRoute allowedRole="STAFF"><QuizzesPage /></ProtectedRoute>} />
-        <Route path="quizzes/:id/analytics" element={<ProtectedRoute allowedRole="STAFF"><QuizAnalyticsPage /></ProtectedRoute>} />
+        <Route path="timetable" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><TimetablePage /></ProtectedRoute>} />
+        <Route path="assignments" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><AssignmentsPage /></ProtectedRoute>} />
+        <Route path="notes" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><NotesPage /></ProtectedRoute>} />
+        <Route path="notices" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><NoticesPage /></ProtectedRoute>} />
+        <Route path="quizzes" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><QuizzesPage /></ProtectedRoute>} />
+        <Route path="quizzes/:id/analytics" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><QuizAnalyticsPage /></ProtectedRoute>} />
         <Route path="marks" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><MarksPage /></ProtectedRoute>} />
-        <Route path="marks/components" element={<ProtectedRoute allowedRole="STAFF"><MarksPage /></ProtectedRoute>} />
-        <Route path="results" element={<ProtectedRoute allowedRole="STAFF"><ResultsPage /></ProtectedRoute>} />
-        <Route path="reports" element={<ProtectedRoute allowedRole="STAFF"><ReportsPage /></ProtectedRoute>} />
-        <Route path="reports/attendance" element={<ProtectedRoute allowedRole="STAFF"><ReportsPage /></ProtectedRoute>} />
-        <Route path="reports/performance" element={<ProtectedRoute allowedRole="STAFF"><ReportsPage /></ProtectedRoute>} />
-        <Route path="profile" element={<ProtectedRoute allowedRole="STAFF"><ProfilePage /></ProtectedRoute>} />
+        <Route path="marks/components" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><MarksPage /></ProtectedRoute>} />
+        <Route path="results" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><ResultsPage /></ProtectedRoute>} />
+        <Route path="reports" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><ReportsPage /></ProtectedRoute>} />
+        <Route path="reports/attendance" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><ReportsPage /></ProtectedRoute>} />
+        <Route path="reports/performance" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><ReportsPage /></ProtectedRoute>} />
+        <Route path="profile" element={<ProtectedRoute allowedRole="STAFF" allowDemoStudent><ProfilePage /></ProtectedRoute>} />
       </Route>
 
       {/* Admin Routes */}
@@ -191,23 +194,24 @@ export const AppRouter: React.FC = () => {
       >
         <Route index element={<Navigate to="/admin/dashboard" replace />} />
         <Route path="dashboard" element={<AdminDashboard />} />
-        <Route path="departments" element={<ProtectedRoute allowedRole="ADMIN"><DepartmentsPage /></ProtectedRoute>} />
-        <Route path="classes" element={<ProtectedRoute allowedRole="ADMIN"><ClassesPage /></ProtectedRoute>} />
-        <Route path="subjects" element={<ProtectedRoute allowedRole="ADMIN"><SubjectsPage /></ProtectedRoute>} />
-        <Route path="students" element={<ProtectedRoute allowedRole="ADMIN"><StudentsPage /></ProtectedRoute>} />
-        <Route path="staff" element={<ProtectedRoute allowedRole="ADMIN"><StaffPage /></ProtectedRoute>} />
-        <Route path="attendance" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent><AdminAttendanceRoute /></ProtectedRoute>} />
-        <Route path="assignments" element={<ProtectedRoute allowedRole="ADMIN"><AssignmentsPage /></ProtectedRoute>} />
-        <Route path="notes" element={<ProtectedRoute allowedRole="ADMIN"><NotesPage /></ProtectedRoute>} />
-        <Route path="notices" element={<ProtectedRoute allowedRole="ADMIN"><NoticesPage /></ProtectedRoute>} />
-        <Route path="timetable" element={<ProtectedRoute allowedRole="ADMIN"><TimetablePage /></ProtectedRoute>} />
-        <Route path="quizzes" element={<ProtectedRoute allowedRole="ADMIN"><QuizzesPage /></ProtectedRoute>} />
-        <Route path="quizzes/:id/analytics" element={<ProtectedRoute allowedRole="ADMIN"><QuizAnalyticsPage /></ProtectedRoute>} />
-        <Route path="marks" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent><MarksPage /></ProtectedRoute>} />
-        <Route path="results" element={<ProtectedRoute allowedRole="ADMIN"><ResultsPage /></ProtectedRoute>} />
-        <Route path="reports" element={<ProtectedRoute allowedRole="ADMIN"><ReportsPage /></ProtectedRoute>} />
-        <Route path="reports/department" element={<ProtectedRoute allowedRole="ADMIN"><ReportsPage /></ProtectedRoute>} />
-        <Route path="profile" element={<ProtectedRoute allowedRole="ADMIN"><ProfilePage /></ProtectedRoute>} />
+        <Route path="departments" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><DepartmentsPage /></ProtectedRoute>} />
+        <Route path="classes" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><ClassesPage /></ProtectedRoute>} />
+        <Route path="subjects" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><SubjectsPage /></ProtectedRoute>} />
+        <Route path="students" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><StudentsPage /></ProtectedRoute>} />
+        <Route path="staff" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><StaffPage /></ProtectedRoute>} />
+        <Route path="attendance" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><AdminAttendanceRoute /></ProtectedRoute>} />
+        <Route path="assignments" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><AssignmentsPage /></ProtectedRoute>} />
+        <Route path="notes" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><NotesPage /></ProtectedRoute>} />
+        <Route path="notices" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><NoticesPage /></ProtectedRoute>} />
+        <Route path="timetable" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><TimetablePage /></ProtectedRoute>} />
+        <Route path="quizzes" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><QuizzesPage /></ProtectedRoute>} />
+        <Route path="quizzes/:id/analytics" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><QuizAnalyticsPage /></ProtectedRoute>} />
+        <Route path="marks" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><MarksPage /></ProtectedRoute>} />
+        <Route path="results" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><ResultsPage /></ProtectedRoute>} />
+        <Route path="fees" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><AdminFeesPage /></ProtectedRoute>} />
+        <Route path="reports" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><ReportsPage /></ProtectedRoute>} />
+        <Route path="reports/department" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><ReportsPage /></ProtectedRoute>} />
+        <Route path="profile" element={<ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff><ProfilePage /></ProtectedRoute>} />
       </Route>
 
       {/* Dedicated Demo Role-Switch Dashboard Routes */}
