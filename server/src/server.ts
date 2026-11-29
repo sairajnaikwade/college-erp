@@ -2,6 +2,7 @@ import app from './app';
 import { env } from './config/environment';
 import { closePool } from './config/database';
 import { migrateUp } from './database/migrator';
+import { seedDemoData } from './database/seeds/demo_seed';
 import { logger } from './utils';
 
 const PORT = env.port;
@@ -15,8 +16,15 @@ async function start() {
       await migrateUp();
       logger.info('Database migrations are up to date.');
     }
+
+    // In staging environment with vulnerable demo mode enabled, auto-seed demo accounts if missing
+    if (env.isStaging && env.isStagingDatabase && env.socVulnerableDemoMode) {
+      logger.info('Staging demo mode active: checking and ensuring demo accounts exist...');
+      await seedDemoData();
+      logger.info('Staging demo accounts verified successfully.');
+    }
   } catch (err: any) {
-    logger.error('Failed to run database migrations during startup:', err);
+    logger.error('Failed to run database migrations/seeds during startup:', err);
     // In staging and production, refuse to start with unmigrated/incompatible database
     if (env.isProduction || env.isStaging) {
       throw err;
