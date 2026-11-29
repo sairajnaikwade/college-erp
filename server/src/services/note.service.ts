@@ -28,8 +28,49 @@ const VALID_CATEGORIES: NoteCategory[] = [
   'REFERENCE',
   'QUESTION_BANK',
   'SYLLABUS',
+  'QUESTION_PAPER',
   'OTHER',
 ];
+
+// In-memory download tracking for suspicious sequential downloads
+interface DownloadRecord {
+  userId: string;
+  timestamp: number;
+}
+const userDownloadHistory: DownloadRecord[] = [];
+
+function recordAndCheckSuspiciousDownloads(userId: string, req: AuthenticatedRequest, docTitle: string): void {
+  const now = Date.now();
+  userDownloadHistory.push({ userId, timestamp: now });
+  
+  // Clean up older than 15 seconds
+  const cutoff = now - 15000;
+  const recentDownloads = userDownloadHistory.filter(d => d.userId === userId && d.timestamp > cutoff);
+
+  if (recentDownloads.length >= 3) {
+    telemetryService.emit({
+      eventType: 'SUSPICIOUS_BULK_DOWNLOAD',
+      result: 'ALLOWED',
+      req,
+      userId,
+      userRole: req.user?.role || 'STUDENT',
+      userEmail: req.user?.email || 'unknown',
+      targetModule: 'notes',
+      resourceType: 'NOTE',
+      detectionReason: `Suspicious rapid sequential document downloads detected: ${recentDownloads.length} files downloaded within 15 seconds.`,
+      severity: 'HIGH',
+      action: 'DOWNLOAD',
+      operation: 'RAPID_BULK_DOWNLOAD',
+      isDemo: true,
+      metadata: {
+        downloadCount: recentDownloads.length,
+        timeWindowSeconds: 15,
+        lastFile: docTitle,
+        is_demo: true,
+      },
+    });
+  }
+}
 
 const VALID_STATUSES: NoteStatus[] = ['DRAFT', 'PUBLISHED', 'ARCHIVED'];
 
@@ -478,6 +519,58 @@ export class NoteService {
         },
       });
     }
+
+    // Check if the document is a confidential QUESTION_PAPER
+    const isQuestionPaper = note.category === 'QUESTION_PAPER' || note.title.toUpperCase().includes('QUESTION PAPER');
+    if (isQuestionPaper && req.user.role === 'STUDENT') {
+      telemetryService.emit({
+        eventType: 'CONFIDENTIAL_DOCUMENT_ACCESS',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        userEmail: req.user.email,
+        targetModule: 'notes',
+        resourceType: 'QUESTION_PAPER',
+        resourceId: note.id,
+        detectionReason: `Unauthorized access/download of confidential examination question paper '${note.title}' by student account.`,
+        severity: 'CRITICAL',
+        action: 'DOWNLOAD',
+        operation: 'ACCESS_CONFIDENTIAL_EXAM_MATERIAL',
+        isDemo: true,
+        actor: {
+          user_id: req.user.id,
+          email: req.user.email,
+          role: req.user.role,
+        },
+        target: {
+          user_id: note.uploaded_by,
+          role: 'STAFF',
+        },
+        accessContext: {
+          requested_identity: req.user.email,
+          requested_role: req.user.role,
+          resource: 'CONFIDENTIAL_QUESTION_PAPER',
+          operation: 'DOWNLOAD',
+        },
+        security: {
+          result: 'ALLOWED',
+          severity: 'CRITICAL',
+          is_demo: true,
+          detection_reason: `Student downloaded confidential examination question paper: ${note.title}.`,
+        },
+        metadata: {
+          noteId: note.id,
+          title: note.title,
+          category: note.category,
+          fileName: note.file_name,
+          is_demo: true,
+        },
+      });
+    }
+
+    // Check for rapid sequential bulk downloads
+    recordAndCheckSuspiciousDownloads(req.user.id, req, note.title);
 
     return {
       filePath,

@@ -22,6 +22,7 @@ import {
   GraduationCap,
   Layers,
   HelpCircle,
+  CreditCard,
 } from 'lucide-react';
 
 // ─── Sidebar navigation per role (Hierarchical Module Structure) ─────────
@@ -54,6 +55,18 @@ const studentSections: SidebarSection[] = [
         icon: Calendar,
         children: [
           { label: 'Timetable', path: '/student/timetable', icon: Clock },
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Financials',
+    items: [
+      {
+        label: 'Fees & Payments',
+        icon: CreditCard,
+        children: [
+          { label: 'Fee Details & Pay', path: '/student/fees', icon: CreditCard },
         ],
       },
     ],
@@ -186,6 +199,18 @@ const adminSections: SidebarSection[] = [
         icon: Calendar,
         children: [
           { label: 'Timetable', path: '/admin/timetable', icon: Clock },
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Financials',
+    items: [
+      {
+        label: 'Fees & Payments',
+        icon: CreditCard,
+        children: [
+          { label: 'Fee Management', path: '/admin/fees', icon: CreditCard },
         ],
       },
     ],
