@@ -83,7 +83,22 @@ export class AuthService {
       throw ApiError.unauthorized('Invalid email/username or password.');
     }
 
-    // Check account status
+    // Check account status — SOC_BLOCKED must be checked before LOCKED
+    if (user.account_status === 'SOC_BLOCKED') {
+      telemetryService.emit({
+        eventType: 'LOGIN_FAILURE',
+        result: 'DENIED',
+        req,
+        userId: user.id,
+        userRole: user.role,
+        resourceType: 'USER',
+        metadata: { reason: 'ACCOUNT_SOC_BLOCKED', username: user.username },
+      });
+      throw ApiError.forbidden(
+        'Account access has been restricted by the security monitoring system. Please contact an administrator.'
+      );
+    }
+
     if (user.account_status === 'LOCKED') {
       telemetryService.emit({
         eventType: 'LOGIN_FAILURE',

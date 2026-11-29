@@ -34,12 +34,28 @@ app.use(cors({
     'x-staging-secret',
     'Cf-Access-Jwt-Assertion',
     'Cf-Access-Authenticated-User-Email',
+    'X-SOC-Timestamp',
+    'X-SOC-Signature',
+    'x-soc-timestamp',
+    'x-soc-signature',
   ],
   exposedHeaders: ['Content-Range', 'X-Content-Range', 'X-Staging-Access-Key'],
 }));
 
 // ─── Request Logging ─────────────────────────────────────
 app.use(morgan(env.isDevelopment ? 'dev' : 'combined'));
+
+// ─── Raw Body Capture (required for SOC response HMAC verification) ─
+// Must be registered BEFORE express.json() so chunks are still available.
+app.use('/api/soc/response', (req, _res, next) => {
+  const chunks: Buffer[] = [];
+  req.on('data', (chunk: Buffer) => chunks.push(chunk));
+  req.on('end', () => {
+    (req as unknown as Record<string, unknown>).rawBody = Buffer.concat(chunks);
+    next();
+  });
+  req.on('error', next);
+});
 
 // ─── Body Parsing ────────────────────────────────────────
 app.use(express.json({ limit: '10mb' }));

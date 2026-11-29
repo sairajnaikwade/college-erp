@@ -75,7 +75,12 @@ export async function authenticate(
           accountStatus: user.account_status,
         },
       });
-      throw ApiError.forbidden(`Account is ${user.account_status.toLowerCase()}. Access denied.`);
+      const isSocBlock = user.account_status === 'SOC_BLOCKED';
+      throw ApiError.forbidden(
+        isSocBlock
+          ? 'Access to this account has been restricted by the security monitoring system. Please contact an administrator.'
+          : `Account is ${user.account_status.toLowerCase()}. Access denied.`
+      );
     }
 
     req.user = {

@@ -6,7 +6,7 @@ import { UserRole } from './security-events';
  */
 
 // ─── Account Status ───────────────────────────────────────
-export type AccountStatus = 'ACTIVE' | 'DISABLED' | 'LOCKED';
+export type AccountStatus = 'ACTIVE' | 'DISABLED' | 'LOCKED' | 'SOC_BLOCKED';
 
 // ─── API Response Envelope ────────────────────────────────
 export interface ApiSuccessResponse<T = unknown> {

@@ -17,6 +17,7 @@ import marksRoutes from './marks.routes';
 import resultsRoutes from './results.routes';
 import reportsRoutes from './reports.routes';
 import socEnforcementRoutes from './socEnforcement.routes';
+import socResponseRoutes from './socResponse.routes';
 
 const router = Router();
 
@@ -26,6 +27,7 @@ router.use('/auth', authRoutes);
 
 // ─── SOC CoPilot Enforcement Webhook ───────────────────────
 router.use('/soc/enforce', socEnforcementRoutes);
+router.use('/soc/response', socResponseRoutes);
 
 // ─── Academic Structure & Management ──────────────────────
 router.use('/departments', departmentRoutes);

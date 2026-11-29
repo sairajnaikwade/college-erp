@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
 import apiClient from '../services/api';
 
-let cachedDemoMode = false;
+const getInitialCachedDemoMode = (): boolean => {
+  if (typeof window !== 'undefined') {
+    try {
+      return sessionStorage.getItem('erp_demo_mode') === 'true';
+    } catch (_e) {
+      return false;
+    }
+  }
+  return false;
+};
+
+let cachedDemoMode = getInitialCachedDemoMode();
 let pendingCheck: Promise<boolean> | null = null;
 
 export function useDemoMode(): { isDemoMode: boolean; isCheckingDemoMode: boolean } {
@@ -9,26 +20,22 @@ export function useDemoMode(): { isDemoMode: boolean; isCheckingDemoMode: boolea
   const [isCheckingDemoMode, setIsCheckingDemoMode] = useState<boolean>(!cachedDemoMode);
 
   useEffect(() => {
-    if (cachedDemoMode) {
-      setIsDemoMode(true);
-      setIsCheckingDemoMode(false);
-      return;
-    }
-
     let mounted = true;
-    setIsCheckingDemoMode(true);
 
     if (!pendingCheck) {
       pendingCheck = apiClient
         .get('/health')
         .then((res) => {
           const val = res.data?.data?.vulnerableDemoMode === true;
-          if (val) {
-            cachedDemoMode = true;
+          cachedDemoMode = val;
+          if (typeof window !== 'undefined') {
+            try {
+              sessionStorage.setItem('erp_demo_mode', val ? 'true' : 'false');
+            } catch (_e) {}
           }
           return val;
         })
-        .catch(() => false)
+        .catch(() => cachedDemoMode)
         .finally(() => {
           pendingCheck = null;
         });

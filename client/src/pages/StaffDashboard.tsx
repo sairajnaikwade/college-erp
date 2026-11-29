@@ -18,6 +18,8 @@ import { noticeService } from '../services/noticeService';
 import { timetableService } from '../services/timetableService';
 import { quizService } from '../services/quizService';
 import { marksService } from '../services/marksService';
+import { useAuth } from '../hooks/useAuth';
+import apiClient from '../services/api';
 import type { TimetableEntry, MarksStats } from '../types';
 
 interface FacultyModule {
