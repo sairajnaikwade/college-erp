@@ -14,6 +14,8 @@ export class SocResponseController {
       } else {
         const statusCode = result.message.includes('not found')
           ? 404
+          : result.message.includes('Replay')
+          ? 409
           : result.message.includes('Website ID') || result.message.includes('independently')
           ? 403
           : 400;
@@ -36,6 +38,8 @@ export class SocResponseController {
       } else {
         const statusCode = result.message.includes('not found')
           ? 404
+          : result.message.includes('Replay')
+          ? 409
           : result.message.includes('Website ID') || result.message.includes('independently') || result.message.includes('not blocked by SOC')
           ? 403
           : 400;

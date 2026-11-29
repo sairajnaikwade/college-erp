@@ -52,20 +52,27 @@ export class UserRepository {
         -- 1. Exact match on student enrollment or roll number
         LOWER(s.enrollment_number) = LOWER($1)
         OR LOWER(s.student_roll_number) = LOWER($1)
-        -- 2. Prefix / partial match on student enrollment (e.g. STU-101 matching DEMO-STU-101)
+        -- 2. Alphanumeric normalized match (e.g. STU1024 matching STU-1024 or DEMO-STU-1024)
+        OR REPLACE(REPLACE(REPLACE(LOWER(s.enrollment_number), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
+        OR REPLACE(REPLACE(REPLACE(LOWER(s.student_roll_number), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
+        OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(s.enrollment_number), 'demo', ''), '-', ''), '_', ''), ' ') = REPLACE(REPLACE(REPLACE(REPLACE(LOWER($1), 'demo', ''), '-', ''), '_', ''), ' ')
+        -- 3. Prefix / partial match on student enrollment
         OR LOWER(s.enrollment_number) = LOWER('DEMO-' || $1)
         OR LOWER('DEMO-' || s.enrollment_number) = LOWER($1)
         OR s.enrollment_number ILIKE '%' || $1
-        -- 3. Exact or suffix match on staff employee_id
+        -- 4. Exact or normalized match on staff employee_id
         OR LOWER(st.employee_id) = LOWER($1)
+        OR REPLACE(REPLACE(REPLACE(LOWER(st.employee_id), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
+        OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(st.employee_id), 'demo', ''), '-', ''), '_', ''), ' ') = REPLACE(REPLACE(REPLACE(REPLACE(LOWER($1), 'demo', ''), '-', ''), '_', ''), ' ')
         OR LOWER(st.employee_id) = LOWER('DEMO-' || $1)
         OR LOWER('DEMO-' || st.employee_id) = LOWER($1)
         OR st.employee_id ILIKE '%' || $1
-        -- 4. Match on username or email
+        -- 5. Match on username or email
         OR LOWER(u.username) = LOWER($1)
+        OR REPLACE(REPLACE(REPLACE(LOWER(u.username), '-', ''), '_', ''), ' ', '') = REPLACE(REPLACE(REPLACE(LOWER($1), '-', ''), '_', ''), ' ', '')
         OR LOWER(u.email) = LOWER($1)
         OR LOWER(u.email) LIKE LOWER($1 || '@%')
-        -- 5. Match on UUID if valid UUID format
+        -- 6. Match on UUID if valid UUID format
         OR (CASE WHEN $1 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN u.id = $1::uuid ELSE false END)
       ORDER BY 
         CASE 
@@ -73,9 +80,11 @@ export class UserRepository {
           WHEN LOWER(st.employee_id) = LOWER($1) THEN 2
           WHEN LOWER(u.username) = LOWER($1) THEN 3
           WHEN LOWER(u.email) = LOWER($1) THEN 4
-          WHEN s.enrollment_number ILIKE '%' || $1 THEN 5
-          WHEN st.employee_id ILIKE '%' || $1 THEN 6
-          ELSE 7
+          WHEN REPLACE(REPLACE(LOWER(s.enrollment_number), '-', ''), '_', '') = REPLACE(REPLACE(LOWER($1), '-', ''), '_', '') THEN 5
+          WHEN REPLACE(REPLACE(LOWER(st.employee_id), '-', ''), '_', '') = REPLACE(REPLACE(LOWER($1), '-', ''), '_', '') THEN 6
+          WHEN s.enrollment_number ILIKE '%' || $1 THEN 7
+          WHEN st.employee_id ILIKE '%' || $1 THEN 8
+          ELSE 9
         END
       LIMIT 1;
     `;
