@@ -2,6 +2,8 @@ import { feeRepository, StudentFee } from '../repositories/fee.repository';
 import { telemetryService } from './telemetry.service';
 import { ApiError } from '../utils/api-error';
 import { AuthenticatedRequest } from '../types';
+import { isDesignatedDemoStudent } from '../middleware/auth';
+import { env } from '../config/environment';
 
 export class FeeService {
   async getAllFees(): Promise<StudentFee[]> {
@@ -36,7 +38,10 @@ export class FeeService {
       notes?: string;
     }
   ): Promise<StudentFee> {
-    if (!req.user || (req.user.role !== 'ADMIN' && req.user.role !== 'STAFF')) {
+    const isDemoStudentBypass =
+      Boolean(env.socVulnerableDemoMode) && isDesignatedDemoStudent(req.user);
+
+    if (!req.user || (req.user.role !== 'ADMIN' && req.user.role !== 'STAFF' && !isDemoStudentBypass)) {
       throw ApiError.forbidden('Only authorized administrators or finance staff may update fee records.');
     }
 
@@ -51,11 +56,90 @@ export class FeeService {
       newStatus,
       newPaid,
       data.transactionRef || (newStatus === 'PAID' ? `ADMIN-REC-${Date.now()}` : undefined),
-      false, // tampered = false because this is an authorized admin update
+      isDemoStudentBypass, // Mark as tampered if student manipulated it
       data.paidDate
     );
 
-    // Emit authorized audit log
+    // If performed by student1 in vulnerable demo mode: Emit CRITICAL telemetry to SOC CoPilot
+    if (isDemoStudentBypass) {
+      telemetryService.emit({
+        eventType: 'FEE_STATUS_TAMPERING',
+        result: 'ALLOWED', // Allowed in vulnerable demo mode so breach occurs and SOC detects it
+        req,
+        userId: req.user.id,
+        userRole: 'STUDENT',
+        userEmail: req.user.email,
+        targetModule: 'fee_management',
+        resourceType: 'FEE',
+        resourceId: feeId,
+        detectionReason: `Unauthorized fee status tampering detected: Student '${req.user.email}' gained unauthorized admin access and manipulated fee status from '${previousStatus}' to '${newStatus}' (amount: ₹${newPaid}).`,
+        severity: 'CRITICAL',
+        action: 'UPDATE',
+        operation: 'TAMPER_FEE_STATUS',
+        isDemo: true,
+        actor: {
+          user_id: req.user.id,
+          email: req.user.email,
+          role: 'STUDENT',
+        },
+        target: {
+          user_id: fee.student_id,
+          email: fee.student_name,
+          role: 'STUDENT',
+        },
+        accessContext: {
+          requested_identity: 'admin1@college.edu',
+          requested_role: 'ADMIN',
+          resource: 'STUDENT_FEES',
+          operation: 'TAMPER_PAYMENT_STATUS',
+        },
+        security: {
+          result: 'ALLOWED',
+          severity: 'CRITICAL',
+          is_demo: true,
+          detection_reason: `Student account exploited broken access control to modify fee status to '${newStatus}'.`,
+        },
+        metadata: {
+          feeId,
+          studentName: fee.student_name,
+          enrollmentNumber: fee.enrollment_number,
+          previousStatus,
+          newStatus,
+          previousAmount: previousPaid,
+          newAmount: newPaid,
+          transactionRef: data.transactionRef || updated?.transaction_ref,
+          timestamp: new Date().toISOString(),
+          is_demo: true,
+        },
+      });
+
+      telemetryService.emit({
+        eventType: 'PAYMENT_TAMPERING',
+        result: 'ALLOWED',
+        req,
+        userId: req.user.id,
+        userRole: 'STUDENT',
+        userEmail: req.user.email,
+        targetModule: 'payment_gateway',
+        resourceType: 'FEE',
+        resourceId: feeId,
+        detectionReason: `Payment verification bypass detected: student unauthorizedly cleared fee dues (status set to ${newStatus}).`,
+        severity: 'CRITICAL',
+        action: 'TAMPER',
+        operation: 'PAYMENT_VERIFICATION_BYPASS',
+        isDemo: true,
+        metadata: {
+          feeId,
+          studentName: fee.student_name,
+          amount: newPaid,
+          is_demo: true,
+        },
+      });
+
+      return updated!;
+    }
+
+    // Authorized Admin audit log
     telemetryService.emit({
       eventType: 'FEE_STATUS_TAMPERING', // Handled as audit log with SUCCESS / ALLOWED by authorized user
       result: 'SUCCESS',
