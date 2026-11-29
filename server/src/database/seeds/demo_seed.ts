@@ -383,12 +383,17 @@ export async function seedDemoData(): Promise<void> {
     throw error;
   } finally {
     client.release();
-    await closePool();
   }
 }
 
 if (require.main === module) {
   seedDemoData()
-    .then(() => process.exit(0))
-    .catch(() => process.exit(1));
+    .then(async () => {
+      await closePool();
+      process.exit(0);
+    })
+    .catch(async () => {
+      await closePool();
+      process.exit(1);
+    });
 }
