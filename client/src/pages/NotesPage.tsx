@@ -56,6 +56,7 @@ const CATEGORY_LABELS: Record<NoteCategory, { label: string; color: string }> = 
   PRACTICAL: { label: 'Lab Manual', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   REFERENCE: { label: 'Reference Guide', color: 'bg-purple-50 text-purple-700 border-purple-200' },
   QUESTION_BANK: { label: 'Question Bank', color: 'bg-amber-50 text-amber-700 border-amber-200' },
+  QUESTION_PAPER: { label: 'Question Paper (Confidential)', color: 'bg-rose-50 text-rose-700 border-rose-200 font-bold' },
   SYLLABUS: { label: 'Syllabus & Formulas', color: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
   OTHER: { label: 'General Resource', color: 'bg-surface-100 text-surface-700 border-surface-200' },
 };

@@ -10,6 +10,19 @@ export const defaultRateLimiter = rateLimit({
   max: env.isDevelopment ? 5000 : 100, // higher limit in development/test
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => {
+    // Exempt health check endpoints from rate limiting for monitoring and uptime probes (Render)
+    const p = (req.path || '').toLowerCase();
+    const orig = (req.originalUrl || '').split('?')[0].toLowerCase();
+    return (
+      p === '/health' ||
+      p === '/api/health' ||
+      p === '/healthz' ||
+      orig === '/health' ||
+      orig === '/api/health' ||
+      orig === '/healthz'
+    );
+  },
   message: {
     success: false,
     message: 'Too many requests, please try again later.',

@@ -7,6 +7,7 @@ export type NoteCategory =
   | 'REFERENCE'
   | 'QUESTION_BANK'
   | 'SYLLABUS'
+  | 'QUESTION_PAPER'
   | 'OTHER';
 
 export type NoteStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';

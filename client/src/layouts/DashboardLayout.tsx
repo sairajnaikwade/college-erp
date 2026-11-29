@@ -22,6 +22,7 @@ import {
   GraduationCap,
   Layers,
   HelpCircle,
+  CreditCard,
 } from 'lucide-react';
 
 // ─── Sidebar navigation per role (Hierarchical Module Structure) ─────────
@@ -54,6 +55,18 @@ const studentSections: SidebarSection[] = [
         icon: Calendar,
         children: [
           { label: 'Timetable', path: '/student/timetable', icon: Clock },
+        ],
+      },
+    ],
+  },
+  {
+    title: 'Financials',
+    items: [
+      {
+        label: 'Fees & Payments',
+        icon: CreditCard,
+        children: [
+          { label: 'Fee Details & Pay', path: '/student/fees', icon: CreditCard },
         ],
       },
     ],
@@ -191,6 +204,18 @@ const adminSections: SidebarSection[] = [
     ],
   },
   {
+    title: 'Financials',
+    items: [
+      {
+        label: 'Fees & Payments',
+        icon: CreditCard,
+        children: [
+          { label: 'Fee Management', path: '/admin/fees', icon: CreditCard },
+        ],
+      },
+    ],
+  },
+  {
     title: 'Communication',
     items: [
       {
@@ -224,9 +249,10 @@ const sectionsByRole: Record<UserRole, SidebarSection[]> = {
 
 interface DashboardLayoutProps {
   role: UserRole;
+  children?: React.ReactNode;
 }
 
-export function DashboardLayout({ role }: DashboardLayoutProps) {
+export function DashboardLayout({ role, children }: DashboardLayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
@@ -296,7 +322,7 @@ export function DashboardLayout({ role }: DashboardLayoutProps) {
 
         {/* Main Content Area */}
         <main className="flex-1 p-3.5 sm:p-5 md:p-6 max-w-7xl w-full mx-auto min-w-0">
-          <Outlet />
+          {children || <Outlet />}
         </main>
 
         {/* Floating Support Button at bottom left */}

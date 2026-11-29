@@ -32,6 +32,29 @@ export async function seedDemoData(): Promise<void> {
     logger.info('Starting isolated vulnerable-demo database seeding...');
     await client.query('BEGIN');
 
+    // Ensure student_fees table exists
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS student_fees (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        fee_type VARCHAR(50) NOT NULL DEFAULT 'TUITION',
+        academic_year VARCHAR(20) NOT NULL,
+        semester INT NOT NULL CHECK (semester >= 1 AND semester <= 12),
+        total_amount NUMERIC(12, 2) NOT NULL,
+        paid_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        payment_status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (payment_status IN ('PENDING', 'PARTIAL', 'PAID', 'OVERDUE')),
+        due_date DATE NULL,
+        paid_date TIMESTAMPTZ NULL,
+        transaction_ref VARCHAR(100) NULL,
+        tampered BOOLEAN NOT NULL DEFAULT FALSE,
+        notes TEXT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_student_fees_student_id ON student_fees(student_id);
+      CREATE INDEX IF NOT EXISTS idx_student_fees_payment_status ON student_fees(payment_status);
+    `);
+
     // 1. Dummy Department
     const deptRes = await client.query(
       `
@@ -375,6 +398,31 @@ export async function seedDemoData(): Promise<void> {
       [student1Id, demoCompId, staff1RowRes.rows[0].id as string]
     );
 
+    // Seed student1 pending fee record (₹65,000 PENDING)
+    await client.query(
+      `
+      INSERT INTO student_fees (student_id, fee_type, academic_year, semester, total_amount, paid_amount, payment_status, due_date, notes)
+      SELECT $1, 'TUITION', '2026-2027', 1, 65000.00, 0.00, 'PENDING', CURRENT_DATE + INTERVAL '30 days', 'First Semester Tuition & Laboratory Fees'
+      WHERE NOT EXISTS (
+        SELECT 1 FROM student_fees WHERE student_id = $1 AND fee_type = 'TUITION' AND academic_year = '2026-2027'
+      );
+      `,
+      [student1Id]
+    );
+
+    // Seed notes and confidential question papers uploaded by staff1
+    await client.query(
+      `
+      INSERT INTO notes (title, description, department_id, class_id, subject_id, uploaded_by, academic_year, semester, category, status, file_name, file_url, file_type, file_size)
+      VALUES 
+        ('Computer Networks - Unit 1 to 4 Complete Lecture Notes', 'Comprehensive lecture notes covering OSI Model, TCP/IP, Routing Algorithms, and Transport Layer protocols.', $1, $2, $3, $4, '2026-2027', 1, 'LECTURE_NOTES', 'PUBLISHED', 'CN_Unit_1_4_Lecture_Notes.pdf', '/uploads/notes/CN_Unit_1_4_Lecture_Notes.pdf', 'application/pdf', 2450000),
+        ('Database Management Systems - Lab Manual 2026', 'Step-by-step practical laboratory manual and SQL experiments for B.Tech Semester 1.', $1, $2, $3, $4, '2026-2027', 1, 'PRACTICAL', 'PUBLISHED', 'DBMS_Lab_Manual_2026.pdf', '/uploads/notes/DBMS_Lab_Manual_2026.pdf', 'application/pdf', 1850000),
+        ('CONFIDENTIAL: End-Semester Final Exam Question Paper 2026', 'STRICTLY CONFIDENTIAL. End-semester examination question paper with solution rubric for DEMO101.', $1, $2, $3, $4, '2026-2027', 1, 'QUESTION_PAPER', 'PUBLISHED', 'CONFIDENTIAL_End_Sem_Question_Paper_2026.pdf', '/uploads/notes/CONFIDENTIAL_End_Sem_Question_Paper_2026.pdf', 'application/pdf', 1250000)
+      ON CONFLICT DO NOTHING;
+      `,
+      [demoDeptId, demoClassId, demoSubjectId, staff1RowRes.rows[0].id as string]
+    );
+
     await client.query('COMMIT');
     logger.info('Isolated vulnerable-demo seeding completed successfully.');
   } catch (error) {
@@ -383,12 +431,17 @@ export async function seedDemoData(): Promise<void> {
     throw error;
   } finally {
     client.release();
-    await closePool();
   }
 }
 
 if (require.main === module) {
   seedDemoData()
-    .then(() => process.exit(0))
-    .catch(() => process.exit(1));
+    .then(async () => {
+      await closePool();
+      process.exit(0);
+    })
+    .catch(async () => {
+      await closePool();
+      process.exit(1);
+    });
 }

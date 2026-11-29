@@ -1,0 +1,54 @@
+import { Request, Response, NextFunction } from 'express';
+import { socResponseService } from '../services/socResponse.service';
+
+export class SocResponseController {
+  /**
+   * POST /api/soc/response/block-user
+   * Handles incident response account blocking from SOC CoPilot.
+   */
+  public async blockUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const result = await socResponseService.blockUser(req.body);
+      if (result.success) {
+        res.status(200).json(result);
+      } else {
+        const statusCode = result.message.includes('not found')
+          ? 404
+          : result.message.includes('Replay')
+          ? 409
+          : result.message.includes('Website ID') || result.message.includes('independently')
+          ? 403
+          : 400;
+        res.status(statusCode).json(result);
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/soc/response/unblock-user
+   * Handles incident response account unblocking from SOC CoPilot.
+   */
+  public async unblockUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const result = await socResponseService.unblockUser(req.body);
+      if (result.success) {
+        res.status(200).json(result);
+      } else {
+        const statusCode = result.message.includes('not found')
+          ? 404
+          : result.message.includes('Replay')
+          ? 409
+          : result.message.includes('Website ID') || result.message.includes('independently') || result.message.includes('not blocked by SOC')
+          ? 403
+          : 400;
+        res.status(statusCode).json(result);
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
+}
+
+export const socResponseController = new SocResponseController();

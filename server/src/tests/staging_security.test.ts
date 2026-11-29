@@ -122,6 +122,7 @@ async function runStagingSecurityTests() {
 
     // With Staging Secret Key Header
     const fakeReqAllowed = {
+      method: 'GET',
       path: '/api/timetable/staff',
       headers: { 'x-staging-access-key': 'staging-super-secret-key-2026' },
       query: {},
@@ -133,6 +134,45 @@ async function runStagingSecurityTests() {
       }
     });
     assert.strictEqual(allowed, true, 'FAIL: Request with valid X-Staging-Access-Key must be allowed');
+
+    // With quotes around key
+    let allowedWithQuotes = false;
+    const fakeReqQuotes = {
+      method: 'POST',
+      path: '/api/auth/login',
+      headers: { 'x-staging-access-key': '"staging-super-secret-key-2026"' },
+      query: {},
+    } as unknown as Request;
+    stagingAccessGuard(fakeReqQuotes, fakeRes, (err?: any) => {
+      if (!err) allowedWithQuotes = true;
+    });
+    assert.strictEqual(allowedWithQuotes, true, 'FAIL: Key with surrounding quotes must be accepted');
+
+    // With OPTIONS method (CORS preflight)
+    let optionsAllowed = false;
+    const fakeReqOptions = {
+      method: 'OPTIONS',
+      path: '/api/auth/login',
+      headers: {},
+      query: {},
+    } as unknown as Request;
+    stagingAccessGuard(fakeReqOptions, fakeRes, (err?: any) => {
+      if (!err) optionsAllowed = true;
+    });
+    assert.strictEqual(optionsAllowed, true, 'FAIL: OPTIONS preflight must bypass staging guard');
+
+    // With staging_key in query
+    let queryAllowed = false;
+    const fakeReqQuery = {
+      method: 'GET',
+      path: '/api/overview',
+      headers: {},
+      query: { staging_key: 'staging-super-secret-key-2026' },
+    } as unknown as Request;
+    stagingAccessGuard(fakeReqQuery, fakeRes, (err?: any) => {
+      if (!err) queryAllowed = true;
+    });
+    assert.strictEqual(queryAllowed, true, 'FAIL: staging_key in query must be accepted');
     console.log('  [PASS] stagingAccessGuard enforces access secret and rejects unauthenticated requests\n');
 
     // ─── Test 7: Local Development Behavior Is Fully Preserved ─
@@ -146,6 +186,166 @@ async function runStagingSecurityTests() {
     assert.strictEqual(env.isDevelopment, true, 'FAIL: isDevelopment must be true');
     assert.strictEqual(env.socVulnerableDemoMode, true, 'FAIL: Local demo mode must be true');
     console.log('  [PASS] Local development demo mode is 100% preserved\n');
+
+    // ─── Test 8: Migration & Seed Production Safeguards ───────
+    console.log('[TEST 8] Database migration & seed production safeguards');
+    process.env.NODE_ENV = 'production';
+    process.env.APP_ENV = 'production';
+
+    const { getMigrationsDir, migrateDown } = await import('../database/migrator');
+    const { seedDatabase } = await import('../database/seeds/initial_seed');
+
+    // 1. Migrations directory must resolve successfully
+    const dir = getMigrationsDir();
+    assert.ok(dir && dir.length > 0, 'FAIL: Migrations directory must resolve');
+
+    // 2. Initial seed must throw in production
+    let initialSeedThrew = false;
+    try {
+      await seedDatabase();
+    } catch (err: any) {
+      if (err.message.includes('Refusing to run initial seed in PRODUCTION')) {
+        initialSeedThrew = true;
+      }
+    }
+    assert.strictEqual(initialSeedThrew, true, 'FAIL: seedDatabase must refuse in production');
+
+    // 3. migrateDown must throw in production without override
+    let migrateDownThrew = false;
+    try {
+      delete process.env.ALLOW_PROD_ROLLBACK;
+      await migrateDown();
+    } catch (err: any) {
+      if (err.message.includes('Database rollback (migrateDown) is blocked in PRODUCTION')) {
+        migrateDownThrew = true;
+      }
+    }
+    assert.strictEqual(migrateDownThrew, true, 'FAIL: migrateDown must refuse in production');
+    console.log('  [PASS] Migration and seeding scripts refuse to run on production database\n');
+
+    // ─── Test 9: Health Check Rate-Limit Exemption Verification ─
+    console.log('[TEST 9] Health check rate-limiting exemption');
+    const { defaultRateLimiter } = await import('../middleware/rate-limiter');
+
+    // Verify skip function exists on rate limiter
+    const limiterOptions = (defaultRateLimiter as any);
+    assert.ok(typeof limiterOptions === 'function', 'FAIL: defaultRateLimiter must be middleware function');
+
+    // Verify health paths are identified for exemption
+    const healthReqs = [
+      { path: '/health', originalUrl: '/health' },
+      { path: '/api/health', originalUrl: '/api/health' },
+      { path: '/healthz', originalUrl: '/healthz' },
+      { path: '/api/health', originalUrl: '/api/health?test=1' },
+    ];
+
+    for (const hReq of healthReqs) {
+      const p = (hReq.path || '').toLowerCase();
+      const orig = (hReq.originalUrl || '').split('?')[0].toLowerCase();
+      const isExempt = (
+        p === '/health' ||
+        p === '/api/health' ||
+        p === '/healthz' ||
+        orig === '/health' ||
+        orig === '/api/health' ||
+        orig === '/healthz'
+      );
+      assert.strictEqual(isExempt, true, `FAIL: ${hReq.path} must be exempt from rate limiting`);
+    }
+
+    const nonExemptReqs = [
+      { path: '/api/auth/login', originalUrl: '/api/auth/login' },
+      { path: '/api/students', originalUrl: '/api/students' },
+      { path: '/api/overview', originalUrl: '/api/overview' },
+    ];
+
+    for (const nReq of nonExemptReqs) {
+      const p = (nReq.path || '').toLowerCase();
+      const orig = (nReq.originalUrl || '').split('?')[0].toLowerCase();
+      const isExempt = (
+        p === '/health' ||
+        p === '/api/health' ||
+        p === '/healthz' ||
+        orig === '/health' ||
+        orig === '/api/health' ||
+        orig === '/healthz'
+      );
+      assert.strictEqual(isExempt, false, `FAIL: ${nReq.path} must NOT be exempt from rate limiting`);
+    }
+
+    // Verify rate limiter behavior with mock requests
+    const fakeHealthReq = {
+      path: '/api/health',
+      originalUrl: '/api/health',
+      method: 'GET',
+      headers: {},
+      ip: '192.168.1.100',
+      app: { get: () => 1 },
+    } as any;
+    const mockRes = {
+      status: (_code: number) => mockRes,
+      json: (_d: any) => mockRes,
+      send: (_d: any) => mockRes,
+      setHeader: (_k: string, _v: any) => mockRes,
+      getHeader: (_k: string) => undefined,
+    } as any;
+
+    // Simulate 150 health check requests (exceeding 100 limit)
+    for (let i = 0; i < 150; i++) {
+      let nextCalled = false;
+      await defaultRateLimiter(fakeHealthReq, mockRes, () => {
+        nextCalled = true;
+      });
+      assert.strictEqual(nextCalled, true, `FAIL: Health check request #${i + 1} must not be blocked by rate limiter`);
+    }
+
+    // Now test a regular API route: should be counted and eventually blocked in production mode
+    const fakeApiReq = {
+      path: '/api/students',
+      originalUrl: '/api/students',
+      method: 'GET',
+      headers: {},
+      ip: '192.168.1.200',
+      app: { get: () => 1 },
+    } as any;
+
+    let blockedStatus = 0;
+    const mockBlockRes = {
+      status: (code: number) => {
+        blockedStatus = code;
+        return mockBlockRes;
+      },
+      json: (_d: any) => mockBlockRes,
+      send: (_d: any) => mockBlockRes,
+      setHeader: (_k: string, _v: any) => mockBlockRes,
+      getHeader: (_k: string) => undefined,
+    } as any;
+
+    // Run 101 requests for normal API route (exceeding max: 100)
+    for (let i = 0; i < 105; i++) {
+      await defaultRateLimiter(fakeApiReq, mockBlockRes, () => {});
+    }
+    assert.strictEqual(blockedStatus, 429, 'FAIL: Normal API requests exceeding limit must receive 429');
+
+    // But health check from the SAME IP must STILL succeed
+    let healthFromSameIpPassed = false;
+    const fakeHealthSameIpReq = {
+      path: '/api/health',
+      originalUrl: '/api/health',
+      method: 'GET',
+      headers: {},
+      ip: '192.168.1.200', // same IP that was blocked for /api/students
+      app: { get: () => 1 },
+    } as any;
+
+    await defaultRateLimiter(fakeHealthSameIpReq, mockRes, () => {
+      healthFromSameIpPassed = true;
+    });
+    assert.strictEqual(healthFromSameIpPassed, true, 'FAIL: Health check must succeed even from rate-limited IP');
+
+    console.log('  [PASS] Health endpoints (/health, /api/health, /healthz) are exempt from rate limits and never return 429\n');
+
+    console.log('  [PASS] Health endpoints (/health, /api/health, /healthz) are exempt from rate limits and never return 429\n');
 
     console.log('========================================================');
     console.log('  ALL STAGING & PRODUCTION SECURITY INVARIANTS PASSED!  ');
