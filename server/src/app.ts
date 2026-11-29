@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/environment';
 import { errorHandler, defaultRateLimiter, stagingAccessGuard } from './middleware';
+import { healthCheck } from './controllers/health.controller';
 import routes from './routes';
 import { ApiError } from './utils';
 
@@ -43,6 +44,11 @@ app.use(morgan(env.isDevelopment ? 'dev' : 'combined'));
 // ─── Body Parsing ────────────────────────────────────────
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// ─── Health Probes (Unthrottled & Unauthenticated for Render) ─
+app.get('/health', healthCheck);
+app.get('/api/health', healthCheck);
+app.get('/healthz', healthCheck);
 
 // ─── Rate Limiting ───────────────────────────────────────
 app.use('/api/', defaultRateLimiter);

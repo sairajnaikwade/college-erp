@@ -42,7 +42,15 @@ export function stagingAccessGuard(req: Request, _res: Response, next: NextFunct
 
   // Health check endpoint remains open for Render health monitoring
   const path = (req.path || '').toLowerCase();
-  if (path === '/health' || path === '/api/health' || path === '/healthz') {
+  const orig = (req.originalUrl || '').split('?')[0].toLowerCase();
+  if (
+    path === '/health' ||
+    path === '/api/health' ||
+    path === '/healthz' ||
+    orig === '/health' ||
+    orig === '/api/health' ||
+    orig === '/healthz'
+  ) {
     return next();
   }
 

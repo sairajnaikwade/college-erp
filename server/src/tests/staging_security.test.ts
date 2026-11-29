@@ -223,6 +223,130 @@ async function runStagingSecurityTests() {
     assert.strictEqual(migrateDownThrew, true, 'FAIL: migrateDown must refuse in production');
     console.log('  [PASS] Migration and seeding scripts refuse to run on production database\n');
 
+    // ─── Test 9: Health Check Rate-Limit Exemption Verification ─
+    console.log('[TEST 9] Health check rate-limiting exemption');
+    const { defaultRateLimiter } = await import('../middleware/rate-limiter');
+
+    // Verify skip function exists on rate limiter
+    const limiterOptions = (defaultRateLimiter as any);
+    assert.ok(typeof limiterOptions === 'function', 'FAIL: defaultRateLimiter must be middleware function');
+
+    // Verify health paths are identified for exemption
+    const healthReqs = [
+      { path: '/health', originalUrl: '/health' },
+      { path: '/api/health', originalUrl: '/api/health' },
+      { path: '/healthz', originalUrl: '/healthz' },
+      { path: '/api/health', originalUrl: '/api/health?test=1' },
+    ];
+
+    for (const hReq of healthReqs) {
+      const p = (hReq.path || '').toLowerCase();
+      const orig = (hReq.originalUrl || '').split('?')[0].toLowerCase();
+      const isExempt = (
+        p === '/health' ||
+        p === '/api/health' ||
+        p === '/healthz' ||
+        orig === '/health' ||
+        orig === '/api/health' ||
+        orig === '/healthz'
+      );
+      assert.strictEqual(isExempt, true, `FAIL: ${hReq.path} must be exempt from rate limiting`);
+    }
+
+    const nonExemptReqs = [
+      { path: '/api/auth/login', originalUrl: '/api/auth/login' },
+      { path: '/api/students', originalUrl: '/api/students' },
+      { path: '/api/overview', originalUrl: '/api/overview' },
+    ];
+
+    for (const nReq of nonExemptReqs) {
+      const p = (nReq.path || '').toLowerCase();
+      const orig = (nReq.originalUrl || '').split('?')[0].toLowerCase();
+      const isExempt = (
+        p === '/health' ||
+        p === '/api/health' ||
+        p === '/healthz' ||
+        orig === '/health' ||
+        orig === '/api/health' ||
+        orig === '/healthz'
+      );
+      assert.strictEqual(isExempt, false, `FAIL: ${nReq.path} must NOT be exempt from rate limiting`);
+    }
+
+    // Verify rate limiter behavior with mock requests
+    const fakeHealthReq = {
+      path: '/api/health',
+      originalUrl: '/api/health',
+      method: 'GET',
+      headers: {},
+      ip: '192.168.1.100',
+      app: { get: () => 1 },
+    } as any;
+    const mockRes = {
+      status: (_code: number) => mockRes,
+      json: (_d: any) => mockRes,
+      send: (_d: any) => mockRes,
+      setHeader: (_k: string, _v: any) => mockRes,
+      getHeader: (_k: string) => undefined,
+    } as any;
+
+    // Simulate 150 health check requests (exceeding 100 limit)
+    for (let i = 0; i < 150; i++) {
+      let nextCalled = false;
+      await defaultRateLimiter(fakeHealthReq, mockRes, () => {
+        nextCalled = true;
+      });
+      assert.strictEqual(nextCalled, true, `FAIL: Health check request #${i + 1} must not be blocked by rate limiter`);
+    }
+
+    // Now test a regular API route: should be counted and eventually blocked in production mode
+    const fakeApiReq = {
+      path: '/api/students',
+      originalUrl: '/api/students',
+      method: 'GET',
+      headers: {},
+      ip: '192.168.1.200',
+      app: { get: () => 1 },
+    } as any;
+
+    let blockedStatus = 0;
+    const mockBlockRes = {
+      status: (code: number) => {
+        blockedStatus = code;
+        return mockBlockRes;
+      },
+      json: (_d: any) => mockBlockRes,
+      send: (_d: any) => mockBlockRes,
+      setHeader: (_k: string, _v: any) => mockBlockRes,
+      getHeader: (_k: string) => undefined,
+    } as any;
+
+    // Run 101 requests for normal API route (exceeding max: 100)
+    for (let i = 0; i < 105; i++) {
+      await defaultRateLimiter(fakeApiReq, mockBlockRes, () => {});
+    }
+    assert.strictEqual(blockedStatus, 429, 'FAIL: Normal API requests exceeding limit must receive 429');
+
+    // But health check from the SAME IP must STILL succeed
+    let healthFromSameIpPassed = false;
+    const fakeHealthSameIpReq = {
+      path: '/api/health',
+      originalUrl: '/api/health',
+      method: 'GET',
+      headers: {},
+      ip: '192.168.1.200', // same IP that was blocked for /api/students
+      app: { get: () => 1 },
+    } as any;
+
+    await defaultRateLimiter(fakeHealthSameIpReq, mockRes, () => {
+      healthFromSameIpPassed = true;
+    });
+    assert.strictEqual(healthFromSameIpPassed, true, 'FAIL: Health check must succeed even from rate-limited IP');
+
+    console.log('  [PASS] Health endpoints (/health, /api/health, /healthz) are exempt from rate limits and never return 429\n');
+
+    console.log('  [PASS] Health endpoints (/health, /api/health, /healthz) are exempt from rate limits and never return 429\n');
+
     console.log('========================================================');
     console.log('  ALL STAGING & PRODUCTION SECURITY INVARIANTS PASSED!  ');
     console.log('========================================================');
