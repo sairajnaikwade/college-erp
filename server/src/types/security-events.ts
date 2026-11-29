@@ -24,7 +24,8 @@ export type AuthEventType =
   | 'SESSION_EXPIRED'
   | 'SESSION_REVOKED'
   | 'ACCOUNT_LOCKED'
-  | 'ACCOUNT_UNLOCKED';
+  | 'ACCOUNT_UNLOCKED'
+  | 'BRUTE_FORCE_ATTACK_DETECTED';
 
 // ─── Academic Structure Event Types ───────────────────────
 export type AcademicEventType =
@@ -142,8 +143,13 @@ export type ActivityEventType =
   | 'STAFF_ACCESS_ADMIN_DASHBOARD'
   | 'FEE_STATUS_TAMPERING'
   | 'PAYMENT_TAMPERING'
+  | 'UNAUTHORIZED_FEE_MODIFICATION'
+  | 'UNAUTHORIZED_PAYMENT_AMOUNT_MODIFICATION'
+  | 'DOCUMENT_DOWNLOAD'
+  | 'QUESTION_PAPER_ACCESS'
+  | 'CONFIDENTIAL_DOCUMENT_ACCESS'
   | 'SUSPICIOUS_BULK_DOWNLOAD'
-  | 'CONFIDENTIAL_DOCUMENT_ACCESS';
+  | 'UNAUTHORIZED_DOCUMENT_ACCESS';
 
 // ─── Honeypot Event Types ─────────────────────────────────
 export type HoneypotEventType =

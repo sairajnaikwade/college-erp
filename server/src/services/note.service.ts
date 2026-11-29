@@ -260,24 +260,94 @@ export class NoteService {
 
     if (req.user.role === 'STUDENT' && !isDemoBypass) {
       if (note.status !== 'PUBLISHED') {
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document view attempt: Student attempted to view unpublished document '${note.title}'.`,
+          severity: 'HIGH',
+          metadata: { reason: 'UNPUBLISHED_DOCUMENT', status: note.status },
+        });
         throw ApiError.forbidden('Draft or archived study material is not accessible to students');
       }
 
       const student = await this.noteRepo.findStudentByUserId(req.user.id);
-      if (!student) throw ApiError.forbidden('Student profile not found');
+      if (!student) {
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document view attempt: Student profile not found for user ${req.user.id}.`,
+          severity: 'HIGH',
+        });
+        throw ApiError.forbidden('Student profile not found');
+      }
 
       const isEnrolled = await this.noteRepo.isStudentEnrolledInClass(student.id, note.class_id);
       if (!isEnrolled) {
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document view attempt: Student is not enrolled in class for document '${note.title}'.`,
+          severity: 'HIGH',
+          metadata: {
+            reason: 'STUDENT_NOT_ENROLLED_IN_CLASS',
+            student_id: student.id,
+            class_id: note.class_id,
+          },
+        });
         throw ApiError.forbidden('You are not enrolled in the class for this study material');
       }
     } else if (req.user.role === 'STAFF') {
       const staff = await this.noteRepo.findStaffByUserId(req.user.id);
-      if (!staff) throw ApiError.forbidden('Faculty profile not found');
+      if (!staff) {
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document view attempt: Faculty profile not found for user ${req.user.id}.`,
+          severity: 'HIGH',
+        });
+        throw ApiError.forbidden('Faculty profile not found');
+      }
 
       const isUploader = note.uploaded_by === staff.id;
       const isAssigned = await this.noteRepo.isStaffAssignedToSubject(staff.id, note.subject_id);
 
       if (!isUploader && !isAssigned) {
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document view attempt: Faculty is not assigned or uploader for document '${note.title}'.`,
+          severity: 'HIGH',
+          metadata: {
+            reason: 'STAFF_NOT_ASSIGNED_OR_UPLOADER',
+            staff_id: staff.id,
+            subject_id: note.subject_id,
+          },
+        });
         throw ApiError.forbidden('You are not authorized to view this course study material');
       }
     }
@@ -363,6 +433,18 @@ export class NoteService {
           resourceId: note.id,
           metadata: { reason: 'STUDENT_ACCESS_UNPUBLISHED_NOTE', status: note.status },
         });
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document access: Student attempted to access unpublished document '${note.title}'.`,
+          severity: 'HIGH',
+          metadata: { reason: 'UNPUBLISHED_DOCUMENT', status: note.status },
+        });
         throw ApiError.forbidden('Draft or archived study material is not accessible to students');
       }
 
@@ -376,6 +458,18 @@ export class NoteService {
           userRole: req.user.role,
           resourceType: 'NOTE',
           resourceId: note.id,
+          metadata: { reason: 'STUDENT_PROFILE_NOT_FOUND' },
+        });
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document access: Student profile not found for user ${req.user.id}.`,
+          severity: 'HIGH',
           metadata: { reason: 'STUDENT_PROFILE_NOT_FOUND' },
         });
         throw ApiError.forbidden('Student profile not found');
@@ -397,6 +491,22 @@ export class NoteService {
             class_id: note.class_id,
           },
         });
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document access: Student is not enrolled in class for document '${note.title}'.`,
+          severity: 'HIGH',
+          metadata: {
+            reason: 'STUDENT_NOT_ENROLLED_IN_CLASS',
+            student_id: student.id,
+            class_id: note.class_id,
+          },
+        });
         throw ApiError.forbidden('You are not enrolled in the class for this study material');
       }
     } else if (req.user.role === 'STAFF') {
@@ -410,6 +520,18 @@ export class NoteService {
           userRole: req.user.role,
           resourceType: 'NOTE',
           resourceId: note.id,
+          metadata: { reason: 'STAFF_PROFILE_NOT_FOUND' },
+        });
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document access: Faculty profile not found for user ${req.user.id}.`,
+          severity: 'HIGH',
           metadata: { reason: 'STAFF_PROFILE_NOT_FOUND' },
         });
         throw ApiError.forbidden('Faculty profile not found');
@@ -433,6 +555,22 @@ export class NoteService {
             subject_id: note.subject_id,
           },
         });
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+          result: 'DENIED',
+          req,
+          userId: req.user.id,
+          userRole: req.user.role,
+          resourceType: 'NOTE',
+          resourceId: note.id,
+          detectionReason: `Unauthorized document access: Faculty is not assigned to course or uploader of document '${note.title}'.`,
+          severity: 'HIGH',
+          metadata: {
+            reason: 'STAFF_NOT_ASSIGNED_OR_UPLOADER',
+            staff_id: staff.id,
+            subject_id: note.subject_id,
+          },
+        });
         throw ApiError.forbidden('You are not authorized to view this course study material');
       }
     } else if (req.user.role !== 'ADMIN') {
@@ -444,6 +582,18 @@ export class NoteService {
         userRole: req.user.role,
         resourceType: 'NOTE',
         resourceId: note.id,
+        metadata: { reason: 'UNAUTHORIZED_ROLE' },
+      });
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_DOCUMENT_ACCESS',
+        result: 'DENIED',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        resourceType: 'NOTE',
+        resourceId: note.id,
+        detectionReason: `Unauthorized document access attempt by unauthorized role '${req.user.role}'.`,
+        severity: 'HIGH',
         metadata: { reason: 'UNAUTHORIZED_ROLE' },
       });
       throw ApiError.forbidden('Unauthorized role for note access');
@@ -518,10 +668,52 @@ export class NoteService {
           category: note.category,
         },
       });
+
+      telemetryService.emit({
+        eventType: 'DOCUMENT_DOWNLOAD',
+        result: 'SUCCESS',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        resourceType: 'NOTE',
+        resourceId: note.id,
+        metadata: {
+          file_name: note.file_name,
+          file_type: note.file_type || 'application/pdf',
+          file_size: Number(stat.size),
+          title: note.title,
+          category: note.category,
+        },
+      });
     }
 
     // Check if the document is a confidential QUESTION_PAPER
     const isQuestionPaper = note.category === 'QUESTION_PAPER' || note.title.toUpperCase().includes('QUESTION PAPER');
+    if (isQuestionPaper) {
+      telemetryService.emit({
+        eventType: 'QUESTION_PAPER_ACCESS',
+        result: req.user.role === 'STUDENT' ? 'ALLOWED' : 'SUCCESS',
+        req,
+        userId: req.user.id,
+        userRole: req.user.role,
+        userEmail: req.user.email,
+        targetModule: 'notes',
+        resourceType: 'QUESTION_PAPER',
+        resourceId: note.id,
+        detectionReason: req.user.role === 'STUDENT'
+          ? `Question paper document access by student '${req.user.email}': ${note.title}.`
+          : `Question paper access by authorized user: ${note.title}.`,
+        severity: req.user.role === 'STUDENT' ? 'HIGH' : 'LOW',
+        action: 'ACCESS',
+        operation: 'QUESTION_PAPER_ACCESS',
+        metadata: {
+          noteId: note.id,
+          title: note.title,
+          category: note.category,
+          is_demo: true,
+        },
+      });
+    }
     if (isQuestionPaper && req.user.role === 'STUDENT') {
       telemetryService.emit({
         eventType: 'CONFIDENTIAL_DOCUMENT_ACCESS',

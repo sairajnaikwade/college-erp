@@ -12,6 +12,58 @@ import { ApiError } from '../utils/api-error';
 import { telemetryService } from './telemetry.service';
 import { extractClientIp } from '../utils/client-ip';
 import { env } from '../config/environment';
+import { UserRole } from '../types/security-events';
+
+interface FailedLoginAttempt {
+  timestamp: number;
+  ip: string;
+  identifier: string;
+}
+
+const failedLoginHistory: FailedLoginAttempt[] = [];
+const BRUTE_FORCE_WINDOW_MS = 30 * 1000; // 30 seconds rolling window
+const BRUTE_FORCE_THRESHOLD = 11; // 11 failed attempts within 30s
+
+function recordFailedLoginAndCheckBruteForce(
+  req: Request | undefined,
+  identifier: string,
+  userId?: string,
+  userRole?: UserRole
+): void {
+  const now = Date.now();
+  const ip = extractClientIp(req);
+  failedLoginHistory.push({ timestamp: now, ip, identifier: identifier.toLowerCase().trim() });
+
+  // Retain records only from the rolling window (30 seconds)
+  const cutoff = now - BRUTE_FORCE_WINDOW_MS;
+  const recentAttempts = failedLoginHistory.filter(
+    (att) => att.timestamp >= cutoff && (att.ip === ip || att.identifier === identifier.toLowerCase().trim())
+  );
+
+  if (recentAttempts.length >= BRUTE_FORCE_THRESHOLD) {
+    telemetryService.emit({
+      eventType: 'BRUTE_FORCE_ATTACK_DETECTED',
+      result: 'DENIED',
+      req,
+      userId: userId || 'anonymous',
+      userRole: userRole || 'STUDENT',
+      resourceType: 'USER',
+      detectionReason: `Brute-force credential stuffing attack detected: ${recentAttempts.length} failed login attempts within 30 seconds for target '${identifier}' from IP ${ip}.`,
+      severity: 'CRITICAL',
+      action: 'LOGIN',
+      operation: 'BRUTE_FORCE_LOGIN_ATTACK',
+      isDemo: true,
+      metadata: {
+        identifier,
+        failedAttempts: recentAttempts.length,
+        windowSeconds: 30,
+        ipAddress: ip,
+        threshold: BRUTE_FORCE_THRESHOLD,
+        is_demo: true,
+      },
+    });
+  }
+}
 
 export interface LoginParams {
   identifier: string;
@@ -44,7 +96,7 @@ export class AuthService {
 
     // 1. IP Blocklist Enforcement Gate
     const clientIp = extractClientIp(req);
-    const websiteId = env.socCopilotWebsiteId || 'WEB-001';
+    const websiteId = env.socCopilotWebsiteId || 'WEB-003';
     const activeBlock = await ipBlocklistRepository.findActiveBlock(clientIp, websiteId);
 
     if (activeBlock) {
@@ -80,6 +132,7 @@ export class AuthService {
         resourceType: 'USER',
         metadata: { reason: 'USER_NOT_FOUND', identifier },
       });
+      recordFailedLoginAndCheckBruteForce(req, identifier);
       throw ApiError.unauthorized('Invalid email/username or password.');
     }
 
@@ -139,6 +192,7 @@ export class AuthService {
         resourceType: 'USER',
         metadata: { reason: 'INVALID_PASSWORD', username: user.username },
       });
+      recordFailedLoginAndCheckBruteForce(req, identifier, user.id, user.role);
       throw ApiError.unauthorized('Invalid email/username or password.');
     }
 
@@ -160,6 +214,7 @@ export class AuthService {
             username: user.username,
           },
         });
+        recordFailedLoginAndCheckBruteForce(req, identifier, user.id, user.role);
         throw ApiError.unauthorized('Invalid email/username or password.');
       }
     }

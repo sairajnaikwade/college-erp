@@ -91,7 +91,7 @@ export const env: EnvironmentConfig = {
     return (process.env.SOC_RESPONSE_SECRET || '').trim();
   },
   get socCopilotWebsiteId(): string {
-    return (process.env.SOC_COPILOT_WEBSITE_ID || 'WEB-001').trim();
+    return (process.env.SOC_COPILOT_WEBSITE_ID || 'WEB-003').trim();
   },
   get appEnv(): string {
     const explicit = process.env.APP_ENV;

@@ -71,6 +71,7 @@ export class SocCopilotService {
     'LOGIN_SUCCESS',
     'LOGIN_FAILURE',
     'LOGOUT',
+    'BRUTE_FORCE_ATTACK_DETECTED',
     'UNAUTHORIZED_ACCESS_ATTEMPT',
     'UNAUTHORIZED_DASHBOARD_ACCESS',
     'UNAUTHORIZED_ATTENDANCE_MODIFICATION',
@@ -83,6 +84,15 @@ export class SocCopilotService {
     'STUDENT_ACCESS_STAFF_DASHBOARD',
     'STUDENT_ACCESS_ADMIN_DASHBOARD',
     'STAFF_ACCESS_ADMIN_DASHBOARD',
+    'FEE_STATUS_TAMPERING',
+    'PAYMENT_TAMPERING',
+    'UNAUTHORIZED_FEE_MODIFICATION',
+    'UNAUTHORIZED_PAYMENT_AMOUNT_MODIFICATION',
+    'DOCUMENT_DOWNLOAD',
+    'QUESTION_PAPER_ACCESS',
+    'CONFIDENTIAL_DOCUMENT_ACCESS',
+    'SUSPICIOUS_BULK_DOWNLOAD',
+    'UNAUTHORIZED_DOCUMENT_ACCESS',
   ]);
 
   /**
@@ -135,7 +145,7 @@ export class SocCopilotService {
       const baseUrl = env.socCopilotUrl;
       const apiKey = env.socCopilotApiKey;
       const secret = env.socCopilotSecret;
-      const websiteId = env.socCopilotWebsiteId || 'WEB-001';
+      const websiteId = env.socCopilotWebsiteId || 'WEB-003';
 
       if (!baseUrl || !apiKey || !secret) {
         logger.warn(

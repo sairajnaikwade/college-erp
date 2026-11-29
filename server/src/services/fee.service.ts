@@ -42,6 +42,51 @@ export class FeeService {
       Boolean(env.socVulnerableDemoMode) && isDesignatedDemoStudent(req.user);
 
     if (!req.user || (req.user.role !== 'ADMIN' && req.user.role !== 'STAFF' && !isDemoStudentBypass)) {
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_FEE_MODIFICATION',
+        result: 'DENIED',
+        req,
+        userId: req.user?.id || 'anonymous',
+        userRole: req.user?.role || 'STUDENT',
+        userEmail: req.user?.email || 'unknown',
+        targetModule: 'fee_management',
+        resourceType: 'FEE',
+        resourceId: feeId,
+        detectionReason: `Unauthorized attempt to update fee record by user with role '${req.user?.role || 'ANONYMOUS'}'.`,
+        severity: 'HIGH',
+        action: 'UPDATE',
+        operation: 'UPDATE_FEE_STATUS',
+        isDemo: true,
+        metadata: {
+          feeId,
+          targetStatus: data.paymentStatus,
+          paidAmount: data.paidAmount,
+        },
+      });
+
+      if (data.paidAmount !== undefined) {
+        telemetryService.emit({
+          eventType: 'UNAUTHORIZED_PAYMENT_AMOUNT_MODIFICATION',
+          result: 'DENIED',
+          req,
+          userId: req.user?.id || 'anonymous',
+          userRole: req.user?.role || 'STUDENT',
+          userEmail: req.user?.email || 'unknown',
+          targetModule: 'fee_management',
+          resourceType: 'FEE',
+          resourceId: feeId,
+          detectionReason: `Unauthorized attempt to modify fee payment amount to ₹${data.paidAmount} by user with role '${req.user?.role || 'ANONYMOUS'}'.`,
+          severity: 'CRITICAL',
+          action: 'UPDATE',
+          operation: 'MODIFY_PAYMENT_AMOUNT',
+          isDemo: true,
+          metadata: {
+            feeId,
+            attemptedPaidAmount: data.paidAmount,
+          },
+        });
+      }
+
       throw ApiError.forbidden('Only authorized administrators or finance staff may update fee records.');
     }
 
@@ -276,6 +321,50 @@ export class FeeService {
           studentName: fee.student_name,
           amount: fee.total_amount,
           httpStatus: 403,
+          is_demo: true,
+        },
+      });
+
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_FEE_MODIFICATION',
+        result: 'DENIED',
+        req,
+        userId: req.user?.id || 'unknown',
+        userRole: 'STUDENT',
+        userEmail: req.user?.email || 'unknown',
+        targetModule: 'fee_management',
+        resourceType: 'FEE',
+        resourceId: feeId,
+        detectionReason: `Unauthorized fee modification attempt: student attempted to alter fee record ${feeId}.`,
+        severity: 'HIGH',
+        action: 'UPDATE',
+        operation: 'UNAUTHORIZED_FEE_MODIFICATION',
+        isDemo: true,
+        metadata: {
+          feeId,
+          targetStatus,
+          is_demo: true,
+        },
+      });
+
+      telemetryService.emit({
+        eventType: 'UNAUTHORIZED_PAYMENT_AMOUNT_MODIFICATION',
+        result: 'DENIED',
+        req,
+        userId: req.user?.id || 'unknown',
+        userRole: 'STUDENT',
+        userEmail: req.user?.email || 'unknown',
+        targetModule: 'fee_management',
+        resourceType: 'FEE',
+        resourceId: feeId,
+        detectionReason: `Unauthorized payment amount modification attempt: student attempted to alter paid amount for fee ${feeId}.`,
+        severity: 'CRITICAL',
+        action: 'UPDATE',
+        operation: 'UNAUTHORIZED_AMOUNT_MODIFICATION',
+        isDemo: true,
+        metadata: {
+          feeId,
+          attemptedPaidAmount: paidAmount ?? fee.total_amount,
           is_demo: true,
         },
       });
