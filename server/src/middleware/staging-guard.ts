@@ -40,7 +40,8 @@ export function stagingAccessGuard(req: Request, _res: Response, next: NextFunct
     return next();
   }
 
-  // Health check endpoint remains open for Render health monitoring
+  // Health check and SOC server-to-server endpoints remain open
+  // (SOC endpoints are strictly protected by their own HMAC signature verification)
   const path = (req.path || '').toLowerCase();
   const orig = (req.originalUrl || '').split('?')[0].toLowerCase();
   if (
@@ -49,7 +50,9 @@ export function stagingAccessGuard(req: Request, _res: Response, next: NextFunct
     path === '/healthz' ||
     orig === '/health' ||
     orig === '/api/health' ||
-    orig === '/healthz'
+    orig === '/healthz' ||
+    path.startsWith('/soc/') ||
+    orig.startsWith('/api/soc/')
   ) {
     return next();
   }

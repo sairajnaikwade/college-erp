@@ -21,7 +21,12 @@ const isDesignatedDemoStaffUser = (user: { role?: UserRole; email?: string; user
   if (!user || user.role !== 'STAFF') return false;
   const email = user.email?.trim().toLowerCase();
   const username = user.username?.trim().toLowerCase();
-  return email === 'staff1@college.edu' || username === 'staff1';
+  return (
+    email === 'demo.staff@college.edu' ||
+    username === 'demo.staff' ||
+    email === 'staff1@college.edu' ||
+    username === 'staff1'
+  );
 };
 
 const AdminAttendanceRoute: React.FC = () => {
@@ -206,6 +211,37 @@ export const AppRouter: React.FC = () => {
       </Route>
 
       {/* Dedicated Demo Role-Switch Dashboard Routes */}
+      <Route
+        path="/student1/dashboard"
+        element={
+          <ProtectedRoute allowedRole="STUDENT">
+            <DashboardLayout role="STUDENT">
+              <StudentDashboard />
+            </DashboardLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/staff1/dashboard"
+        element={
+          <ProtectedRoute allowedRole="STAFF" allowDemoStudent>
+            <DashboardLayout role="STAFF">
+              <StaffDashboard />
+            </DashboardLayout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin1/dashboard"
+        element={
+          <ProtectedRoute allowedRole="ADMIN" allowDemoStudent allowDemoStaff>
+            <DashboardLayout role="ADMIN">
+              <AdminDashboard />
+            </DashboardLayout>
+          </ProtectedRoute>
+        }
+      />
+
       <Route
         path="/student1"
         element={

@@ -35,6 +35,55 @@ export interface UserWithProfile extends Omit<UserRow, 'password_hash'> {
 
 export class UserRepository {
   /**
+   * Resolves an ERP user by external identifier (student roll number, enrollment number,
+   * staff employee ID, username, email, or internal UUID).
+   */
+  public async findAccountByExternalId(externalId: string): Promise<UserRow | null> {
+    const cleanId = (externalId || '').trim();
+    if (!cleanId) return null;
+
+    const pool = getPool();
+    const query = `
+      SELECT u.*
+      FROM users u
+      LEFT JOIN students s ON u.id = s.user_id
+      LEFT JOIN staff st ON u.id = st.user_id
+      WHERE 
+        -- 1. Exact match on student enrollment or roll number
+        LOWER(s.enrollment_number) = LOWER($1)
+        OR LOWER(s.student_roll_number) = LOWER($1)
+        -- 2. Prefix / partial match on student enrollment (e.g. STU-101 matching DEMO-STU-101)
+        OR LOWER(s.enrollment_number) = LOWER('DEMO-' || $1)
+        OR LOWER('DEMO-' || s.enrollment_number) = LOWER($1)
+        OR s.enrollment_number ILIKE '%' || $1
+        -- 3. Exact or suffix match on staff employee_id
+        OR LOWER(st.employee_id) = LOWER($1)
+        OR LOWER(st.employee_id) = LOWER('DEMO-' || $1)
+        OR LOWER('DEMO-' || st.employee_id) = LOWER($1)
+        OR st.employee_id ILIKE '%' || $1
+        -- 4. Match on username or email
+        OR LOWER(u.username) = LOWER($1)
+        OR LOWER(u.email) = LOWER($1)
+        OR LOWER(u.email) LIKE LOWER($1 || '@%')
+        -- 5. Match on UUID if valid UUID format
+        OR (CASE WHEN $1 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN u.id = $1::uuid ELSE false END)
+      ORDER BY 
+        CASE 
+          WHEN LOWER(s.enrollment_number) = LOWER($1) THEN 1
+          WHEN LOWER(st.employee_id) = LOWER($1) THEN 2
+          WHEN LOWER(u.username) = LOWER($1) THEN 3
+          WHEN LOWER(u.email) = LOWER($1) THEN 4
+          WHEN s.enrollment_number ILIKE '%' || $1 THEN 5
+          WHEN st.employee_id ILIKE '%' || $1 THEN 6
+          ELSE 7
+        END
+      LIMIT 1;
+    `;
+    const res = await pool.query<UserRow>(query, [cleanId]);
+    return res.rows[0] || null;
+  }
+
+  /**
    * Finds user by email or username (for login lookup).
    */
   public async findByEmailOrUsername(identifier: string): Promise<UserRow | null> {

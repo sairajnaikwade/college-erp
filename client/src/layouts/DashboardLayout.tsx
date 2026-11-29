@@ -224,9 +224,10 @@ const sectionsByRole: Record<UserRole, SidebarSection[]> = {
 
 interface DashboardLayoutProps {
   role: UserRole;
+  children?: React.ReactNode;
 }
 
-export function DashboardLayout({ role }: DashboardLayoutProps) {
+export function DashboardLayout({ role, children }: DashboardLayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
@@ -296,7 +297,7 @@ export function DashboardLayout({ role }: DashboardLayoutProps) {
 
         {/* Main Content Area */}
         <main className="flex-1 p-3.5 sm:p-5 md:p-6 max-w-7xl w-full mx-auto min-w-0">
-          <Outlet />
+          {children || <Outlet />}
         </main>
 
         {/* Floating Support Button at bottom left */}

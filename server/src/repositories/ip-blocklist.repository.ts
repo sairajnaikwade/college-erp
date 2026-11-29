@@ -24,6 +24,10 @@ export interface AccountBlockRow {
   initiator: string;
   status: 'ACTIVE' | 'REVOKED';
   expires_at: Date | null;
+  response_id?: string | null;
+  external_user_id?: string | null;
+  previous_status?: string | null;
+  unblocked_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }

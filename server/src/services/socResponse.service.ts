@@ -1,0 +1,588 @@
+import { getPool } from '../config/database';
+import { userRepository, UserRow } from '../repositories/user.repository';
+import { sessionRepository } from '../repositories/session.repository';
+import { socResponseRepository } from '../repositories/soc-response.repository';
+import { env } from '../config/environment';
+import { logger } from '../utils/logger';
+import { telemetryService } from './telemetry.service';
+
+export interface SocBlockUserDTO {
+  response_id: string;
+  action: 'BLOCK_USER';
+  website_id: string;
+  external_user_id: string;
+  reason?: string;
+  severity?: string;
+  issued_at?: string;
+  expires_at?: string;
+}
+
+export interface SocUnblockUserDTO {
+  response_id: string;
+  action: 'UNBLOCK_USER';
+  website_id: string;
+  external_user_id: string;
+  reason?: string;
+  severity?: string;
+  issued_at?: string;
+}
+
+export interface SocActionSuccessResponse {
+  success: true;
+  response_id: string;
+  website_id: string;
+  external_user_id: string;
+  action: 'BLOCK_USER' | 'UNBLOCK_USER';
+  status: 'SUCCESS';
+  message: string;
+}
+
+export interface SocActionFailureResponse {
+  success: false;
+  response_id: string;
+  status: 'FAILED';
+  message: string;
+}
+
+export type SocActionResponse = SocActionSuccessResponse | SocActionFailureResponse;
+
+export class SocResponseService {
+  /**
+   * Validates that the requested website ID belongs to this ERP configuration.
+   */
+  public isWebsiteIdValid(requestWebsiteId: string): boolean {
+    if (!requestWebsiteId || typeof requestWebsiteId !== 'string') return false;
+    const reqClean = requestWebsiteId.trim().toUpperCase();
+    const configured = env.socCopilotWebsiteId;
+
+    const allowed = configured.includes(',')
+      ? configured.split(',').map((w) => w.trim().toUpperCase())
+      : [configured.trim().toUpperCase()];
+
+    // In testing/staging sandbox, accept WEB-001 or WEB-002 if default
+    if (!process.env.SOC_COPILOT_WEBSITE_ID) {
+      allowed.push('WEB-001', 'WEB-002');
+    }
+
+    return allowed.includes(reqClean);
+  }
+
+  /**
+   * Securely blocks an ERP user account upon SOC CoPilot incident command.
+   */
+  public async blockUser(dto: SocBlockUserDTO): Promise<SocActionResponse> {
+    const responseId = (dto.response_id || '').trim();
+    const websiteId = (dto.website_id || '').trim();
+    const externalUserId = (dto.external_user_id || '').trim();
+    const action = dto.action;
+    const reason = dto.reason || 'Critical security incident not acknowledged within 5 minutes';
+    const severity = dto.severity || 'CRITICAL';
+    const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
+    const expiresAt = dto.expires_at ? new Date(dto.expires_at) : null;
+
+    // 1. Validate required fields
+    if (!responseId || !websiteId || !externalUserId || action !== 'BLOCK_USER') {
+      return {
+        success: false,
+        response_id: responseId || 'unknown',
+        status: 'FAILED',
+        message: 'Invalid request: response_id, website_id, external_user_id, and action=BLOCK_USER are required.',
+      };
+    }
+
+    // 2. Validate website ID
+    if (!this.isWebsiteIdValid(websiteId)) {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'BLOCK_USER',
+        externalUserId,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: `Website ID '${websiteId}' does not belong to configured ERP instance.`,
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Website ID '${websiteId}' does not match configured ERP integration.`,
+      };
+    }
+
+    // 3. Idempotency Check: check if response_id was already processed
+    const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
+    if (existingAudit && existingAudit.status === 'SUCCESS' && existingAudit.action === 'BLOCK_USER') {
+      logger.info(`[SOC-RESPONSE] Idempotent retry for already processed block response_id: ${responseId}`);
+      return {
+        success: true,
+        response_id: responseId,
+        website_id: websiteId,
+        external_user_id: externalUserId,
+        action: 'BLOCK_USER',
+        status: 'SUCCESS',
+        message: 'Account successfully blocked.',
+      };
+    }
+
+    // 4. Resolve the user using external user ID mapping
+    const user: UserRow | null = await userRepository.findAccountByExternalId(externalUserId);
+    if (!user) {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'BLOCK_USER',
+        externalUserId,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: `Account '${externalUserId}' could not be located in ERP.`,
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Account '${externalUserId}' could not be blocked: user not found.`,
+      };
+    }
+
+    // 5. Check eligibility: never overwrite an independently disabled or suspended account
+    if (user.account_status === 'DISABLED' || user.account_status === 'LOCKED') {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'BLOCK_USER',
+        externalUserId,
+        userId: user.id,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: `Account is independently ${user.account_status.toLowerCase()} and cannot be modified by SOC.`,
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Account is independently ${user.account_status.toLowerCase()} and cannot be modified by SOC.`,
+      };
+    }
+
+    // 6. If already SOC_BLOCKED, return idempotent success
+    if (user.account_status === 'SOC_BLOCKED') {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'BLOCK_USER',
+        externalUserId,
+        userId: user.id,
+        reason,
+        severity,
+        status: 'SUCCESS',
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: true,
+        response_id: responseId,
+        website_id: websiteId,
+        external_user_id: externalUserId,
+        action: 'BLOCK_USER',
+        status: 'SUCCESS',
+        message: 'Account successfully blocked.',
+      };
+    }
+
+    // 7. Atomic Database Transaction: enforce block, revoke sessions, store blocklist & audit
+    const pool = getPool();
+    const client = await pool.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      // Update user status to SOC_BLOCKED
+      await client.query(
+        `UPDATE users SET account_status = 'SOC_BLOCKED', updated_at = NOW() WHERE id = $1;`,
+        [user.id]
+      );
+
+      // Revoke all active sessions
+      await client.query(
+        `UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL;`,
+        [user.id]
+      );
+
+      // Insert account block record
+      await client.query(
+        `INSERT INTO account_blocklist (
+          user_id,
+          website_id,
+          reason,
+          source_incident_id,
+          initiator,
+          status,
+          expires_at,
+          response_id,
+          external_user_id,
+          previous_status
+        )
+        VALUES ($1, $2, $3, $4, 'SOC_COPILOT', 'ACTIVE', $5, $6, $7, $8);`,
+        [
+          user.id,
+          websiteId,
+          reason,
+          responseId,
+          expiresAt,
+          responseId,
+          externalUserId,
+          user.account_status,
+        ]
+      );
+
+      // Insert audit record
+      await client.query(
+        `INSERT INTO soc_response_audit (
+          response_id,
+          website_id,
+          action,
+          external_user_id,
+          user_id,
+          reason,
+          severity,
+          status,
+          request_timestamp,
+          processed_at
+        )
+        VALUES ($1, $2, 'BLOCK_USER', $3, $4, $5, $6, 'SUCCESS', $7, NOW())
+        ON CONFLICT (response_id) DO UPDATE
+          SET status = 'SUCCESS', processed_at = NOW();`,
+        [responseId, websiteId, externalUserId, user.id, reason, severity, issuedAt]
+      );
+
+      await client.query('COMMIT');
+
+      // 8. Telemetry event
+      telemetryService.emit({
+        eventType: 'ACCOUNT_LOCKED',
+        result: 'SUCCESS',
+        userId: user.id,
+        userRole: user.role,
+        resourceType: 'USER',
+        resourceId: user.id,
+        metadata: {
+          reason,
+          source: 'SOC_COPILOT',
+          responseId,
+          externalUserId,
+          websiteId,
+        },
+      });
+
+      logger.info(
+        `[SOC-RESPONSE] Successfully blocked account ${user.username} (${externalUserId}) on website ${websiteId}`
+      );
+
+      return {
+        success: true,
+        response_id: responseId,
+        website_id: websiteId,
+        external_user_id: externalUserId,
+        action: 'BLOCK_USER',
+        status: 'SUCCESS',
+        message: 'Account successfully blocked.',
+      };
+    } catch (err: any) {
+      await client.query('ROLLBACK');
+      logger.error('[SOC-RESPONSE] Failed to execute account block transaction:', err);
+
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'BLOCK_USER',
+        externalUserId,
+        userId: user.id,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: err?.message || 'Database transaction error',
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: 'Account could not be blocked.',
+      };
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Securely unblocks an ERP user account upon SOC CoPilot incident command.
+   */
+  public async unblockUser(dto: SocUnblockUserDTO): Promise<SocActionResponse> {
+    const responseId = (dto.response_id || '').trim();
+    const websiteId = (dto.website_id || '').trim();
+    const externalUserId = (dto.external_user_id || '').trim();
+    const action = dto.action;
+    const reason = dto.reason || 'Unblock requested by authorized Client Admin';
+    const severity = dto.severity || 'CRITICAL';
+    const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
+
+    // 1. Validate required fields
+    if (!responseId || !websiteId || !externalUserId || action !== 'UNBLOCK_USER') {
+      return {
+        success: false,
+        response_id: responseId || 'unknown',
+        status: 'FAILED',
+        message: 'Invalid request: response_id, website_id, external_user_id, and action=UNBLOCK_USER are required.',
+      };
+    }
+
+    // 2. Validate website ID
+    if (!this.isWebsiteIdValid(websiteId)) {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'UNBLOCK_USER',
+        externalUserId,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: `Website ID '${websiteId}' does not belong to configured ERP instance.`,
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Website ID '${websiteId}' does not match configured ERP integration.`,
+      };
+    }
+
+    // 3. Idempotency Check: check if response_id was already processed
+    const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
+    if (existingAudit && existingAudit.status === 'SUCCESS' && existingAudit.action === 'UNBLOCK_USER') {
+      logger.info(`[SOC-RESPONSE] Idempotent retry for already processed unblock response_id: ${responseId}`);
+      return {
+        success: true,
+        response_id: responseId,
+        website_id: websiteId,
+        external_user_id: externalUserId,
+        action: 'UNBLOCK_USER',
+        status: 'SUCCESS',
+        message: 'Account successfully unblocked.',
+      };
+    }
+
+    // 4. Resolve the user using external user ID mapping
+    const user: UserRow | null = await userRepository.findAccountByExternalId(externalUserId);
+    if (!user) {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'UNBLOCK_USER',
+        externalUserId,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: `Account '${externalUserId}' could not be located in ERP.`,
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Account '${externalUserId}' could not be unblocked: user not found.`,
+      };
+    }
+
+    // 5. Check if user is currently blocked by SOC CoPilot
+    const activeBlock = await socResponseRepository.findActiveSocBlock(user.id, websiteId);
+
+    // If account was disabled or locked independently, refuse to activate
+    if (user.account_status === 'DISABLED' || user.account_status === 'LOCKED') {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'UNBLOCK_USER',
+        externalUserId,
+        userId: user.id,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: 'Account was not blocked by SOC CoPilot and cannot be reactivated.',
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: 'Account was not blocked by SOC CoPilot and cannot be reactivated.',
+      };
+    }
+
+    // If account is already ACTIVE and no active SOC block, return idempotent success
+    if (user.account_status === 'ACTIVE' && !activeBlock) {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'UNBLOCK_USER',
+        externalUserId,
+        userId: user.id,
+        reason,
+        severity,
+        status: 'SUCCESS',
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: true,
+        response_id: responseId,
+        website_id: websiteId,
+        external_user_id: externalUserId,
+        action: 'UNBLOCK_USER',
+        status: 'SUCCESS',
+        message: 'Account successfully unblocked.',
+      };
+    }
+
+    // 6. Only accounts that were blocked by SOC CoPilot may be unblocked
+    if (user.account_status !== 'SOC_BLOCKED' && !activeBlock) {
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'UNBLOCK_USER',
+        externalUserId,
+        userId: user.id,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: 'No active SOC CoPilot block found for this account.',
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: 'Account could not be unblocked: no active SOC block found.',
+      };
+    }
+
+    // Determine target unblocked status (default ACTIVE, never override to disabled/locked)
+    const priorStatus = activeBlock?.previous_status === 'ACTIVE' ? 'ACTIVE' : 'ACTIVE';
+
+    // 7. Atomic Database Transaction: restore status, revoke block record, record audit
+    const pool = getPool();
+    const client = await pool.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      // Update user status back to ACTIVE
+      await client.query(
+        `UPDATE users SET account_status = $1, updated_at = NOW() WHERE id = $2;`,
+        [priorStatus, user.id]
+      );
+
+      // Revoke active block records
+      await client.query(
+        `UPDATE account_blocklist
+         SET status = 'REVOKED', unblocked_at = NOW(), updated_at = NOW()
+         WHERE user_id = $1 AND initiator = 'SOC_COPILOT' AND status = 'ACTIVE';`,
+        [user.id]
+      );
+
+      // Record audit
+      await client.query(
+        `INSERT INTO soc_response_audit (
+          response_id,
+          website_id,
+          action,
+          external_user_id,
+          user_id,
+          reason,
+          severity,
+          status,
+          request_timestamp,
+          processed_at
+        )
+        VALUES ($1, $2, 'UNBLOCK_USER', $3, $4, $5, $6, 'SUCCESS', $7, NOW())
+        ON CONFLICT (response_id) DO UPDATE
+          SET status = 'SUCCESS', processed_at = NOW();`,
+        [responseId, websiteId, externalUserId, user.id, reason, severity, issuedAt]
+      );
+
+      await client.query('COMMIT');
+
+      // Telemetry event
+      telemetryService.emit({
+        eventType: 'ACCOUNT_UNLOCKED',
+        result: 'SUCCESS',
+        userId: user.id,
+        userRole: user.role,
+        resourceType: 'USER',
+        resourceId: user.id,
+        metadata: {
+          reason,
+          source: 'SOC_COPILOT',
+          responseId,
+          externalUserId,
+          websiteId,
+        },
+      });
+
+      logger.info(
+        `[SOC-RESPONSE] Successfully unblocked account ${user.username} (${externalUserId}) on website ${websiteId}`
+      );
+
+      return {
+        success: true,
+        response_id: responseId,
+        website_id: websiteId,
+        external_user_id: externalUserId,
+        action: 'UNBLOCK_USER',
+        status: 'SUCCESS',
+        message: 'Account successfully unblocked.',
+      };
+    } catch (err: any) {
+      await client.query('ROLLBACK');
+      logger.error('[SOC-RESPONSE] Failed to execute account unblock transaction:', err);
+
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'UNBLOCK_USER',
+        externalUserId,
+        userId: user.id,
+        reason,
+        severity,
+        status: 'FAILED',
+        failureReason: err?.message || 'Database transaction error',
+        requestTimestamp: issuedAt,
+      });
+
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: 'Account could not be unblocked.',
+      };
+    } finally {
+      client.release();
+    }
+  }
+}
+
+export const socResponseService = new SocResponseService();
