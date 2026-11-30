@@ -125,6 +125,23 @@ apiClient.interceptors.response.use(
         return Promise.reject(error);
       }
 
+      // Admin Account Blocking enforcement on 403 Forbidden
+      if (
+        status === 403 &&
+        (typeof data?.message === 'string' && data.message.includes('ACCOUNT_BLOCKED') ||
+         typeof data?.error === 'string' && data.error.includes('ACCOUNT_BLOCKED'))
+      ) {
+        try {
+          sessionStorage.removeItem('erp_token');
+          sessionStorage.removeItem('erp_user');
+          sessionStorage.removeItem('erp_session_diverted');
+        } catch (_e) {}
+        if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+          window.location.href = '/login?error=ACCOUNT_BLOCKED';
+        }
+        return Promise.reject(error);
+      }
+
       if (status === 401) {
         // Clear session credentials on expired or invalid session
         sessionStorage.removeItem('erp_token');

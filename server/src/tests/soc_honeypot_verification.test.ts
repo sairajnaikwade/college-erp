@@ -1,3 +1,5 @@
+process.env.SOC_COPILOT_WEBSITE_ID = 'WEB-003';
+
 import assert from 'assert';
 import crypto from 'crypto';
 import http from 'http';

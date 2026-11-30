@@ -104,6 +104,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/decoy/portal" replace />;
   }
 
+  if (!isDiverted && isDecoyRoute) {
+    return <Navigate to={`/${user.role.toLowerCase()}/dashboard`} replace />;
+  }
+
   const isDesignatedDemoStudent =
     allowDemoStudent && isDemoMode && isDesignatedDemoStudentUser(user);
   const isDesignatedDemoStaff =

@@ -80,7 +80,16 @@ export class AuthController {
       }
 
       const user = await authService.getMe(req.user.id);
-      ApiResponse.success(res, user, 'Profile retrieved', 200);
+      ApiResponse.success(
+        res,
+        {
+          ...user,
+          sessionId: req.sessionId,
+          isDiverted: req.isDiverted || false,
+        },
+        'Profile retrieved',
+        200
+      );
     } catch (error) {
       next(error);
     }

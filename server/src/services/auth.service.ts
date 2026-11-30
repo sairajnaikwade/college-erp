@@ -148,7 +148,7 @@ export class AuthService {
         metadata: { reason: 'ACCOUNT_SOC_BLOCKED', username: user.username },
       });
       throw ApiError.forbidden(
-        'Account access has been restricted by the security monitoring system. Please contact an administrator.'
+        'ACCOUNT_BLOCKED: Account access has been restricted by the security monitoring system. Please contact an administrator.'
       );
     }
 
@@ -163,7 +163,7 @@ export class AuthService {
         metadata: { reason: 'ACCOUNT_LOCKED', username: user.username },
       });
       throw ApiError.forbidden(
-        'Account is locked due to security policy. Please contact an administrator.'
+        'ACCOUNT_BLOCKED: Account is locked due to security policy. Please contact an administrator.'
       );
     }
 

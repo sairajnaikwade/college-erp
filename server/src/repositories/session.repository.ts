@@ -63,6 +63,25 @@ export class SessionRepository {
   }
 
   /**
+   * Finds a session by its unique ID.
+   */
+  public async findSessionById(id: string): Promise<SessionRow | null> {
+    if (!id || typeof id !== 'string') return null;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
+    if (!isUuid) return null;
+
+    const pool = getPool();
+    const query = `
+      SELECT *
+      FROM sessions
+      WHERE id = $1
+      LIMIT 1;
+    `;
+    const res = await pool.query<SessionRow>(query, [id.trim()]);
+    return res.rows[0] || null;
+  }
+
+  /**
    * Updates last_activity_at for active session.
    */
   public async updateActivity(id: string): Promise<void> {

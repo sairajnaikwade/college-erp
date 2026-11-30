@@ -95,13 +95,16 @@ class TelemetryService {
     const endpoint = req ? req.originalUrl || req.url : '/';
     const method = req ? req.method : 'INTERNAL';
 
-    const reqUser = (req as Request & { user?: { email?: string; id?: string; role?: string } })?.user;
+    const reqUser = (req as Request & { user?: { email?: string; id?: string; role?: string; sessionId?: string } })?.user;
+    const reqSessionId = (req as any)?.sessionId || reqUser?.sessionId || (metadata as any)?.sessionId || (metadata as any)?.session_id;
     const resolvedEmail = userEmail || reqUser?.email || (userId.includes('@') ? userId : 'demo.student@college.edu');
 
     const defaultActor = actor || {
       user_id: userId,
       email: resolvedEmail,
       role: userRole,
+      session_id: reqSessionId,
+      sessionId: reqSessionId,
     };
 
     const defaultSecurity = {
@@ -140,6 +143,8 @@ class TelemetryService {
       security: defaultSecurity,
       metadata: {
         ...metadata,
+        sessionId: reqSessionId,
+        session_id: reqSessionId,
         actor: defaultActor,
         ...(target ? { target } : {}),
         ...(accessContext ? { access_context: accessContext } : {}),

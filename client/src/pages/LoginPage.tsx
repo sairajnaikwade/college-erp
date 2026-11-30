@@ -36,6 +36,16 @@ export function LoginPage() {
   const [transitionRole, setTransitionRole] = useState('');
   const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Check for query error parameters (e.g. forced logout due to administrative block)
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('error') === 'ACCOUNT_BLOCKED') {
+        setErrorMsg('ACCOUNT_BLOCKED: Account access has been restricted by security policy. Please contact an administrator.');
+      }
+    }
+  }, []);
+
   // Cleanup transition timer on unmount
   useEffect(() => {
     return () => {

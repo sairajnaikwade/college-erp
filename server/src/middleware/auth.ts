@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import { ApiError } from '../utils/api-error';
 import { verifyToken } from '../utils/token';
 import { userRepository } from '../repositories/user.repository';
+import { sessionRepository } from '../repositories/session.repository';
 import { ipBlocklistRepository } from '../repositories/ip-blocklist.repository';
 import { diversionRepository } from '../repositories/diversion.repository';
 import { telemetryService } from '../services/telemetry.service';
@@ -62,6 +63,14 @@ export async function authenticate(
       throw ApiError.unauthorized('User associated with this token no longer exists.');
     }
 
+    // Verify session has not been revoked in active sessions registry
+    if (payload.sessionId) {
+      const sessionRow = await sessionRepository.findSessionById(payload.sessionId);
+      if (sessionRow && (sessionRow.revoked_at || (sessionRow.expires_at && new Date(sessionRow.expires_at) < new Date()))) {
+        throw ApiError.unauthorized('Session has been revoked or expired. Please log in again.');
+      }
+    }
+
     if (user.account_status !== 'ACTIVE') {
       telemetryService.emit({
         eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
@@ -79,8 +88,8 @@ export async function authenticate(
       const isSocBlock = user.account_status === 'SOC_BLOCKED';
       throw ApiError.forbidden(
         isSocBlock
-          ? 'Access to this account has been restricted by the security monitoring system. Please contact an administrator.'
-          : `Account is ${user.account_status.toLowerCase()}. Access denied.`
+          ? 'ACCOUNT_BLOCKED: Access to this account has been restricted by the security monitoring system. Please contact an administrator.'
+          : `ACCOUNT_BLOCKED: Account is ${user.account_status.toLowerCase()}. Access denied.`
       );
     }
 

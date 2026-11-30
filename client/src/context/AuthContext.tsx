@@ -69,11 +69,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      const response = await apiClient.get<ApiResponse<User>>('/auth/me');
+      const response = await apiClient.get<ApiResponse<User & { isDiverted?: boolean }>>('/auth/me');
       if (response.data && response.data.data) {
         const enriched = await enrichProfile(response.data.data);
         setUser(enriched);
         sessionStorage.setItem('erp_user', JSON.stringify(enriched));
+
+        if (response.data.data.isDiverted) {
+          sessionStorage.setItem('erp_session_diverted', 'true');
+          if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
+            window.location.replace('/decoy/portal');
+          }
+        }
       }
     } catch (_error) {
       // Invalid token or session expired
@@ -89,6 +96,79 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     refreshUser();
   }, []);
+
+  // Active Real-Time Honeypot Diversion & Account Block Heartbeat Monitor
+  useEffect(() => {
+    if (!token) return;
+
+    let isMounted = true;
+
+    const checkSessionState = async () => {
+      try {
+        const res = await apiClient.get('/decoy/session-status');
+        if (!isMounted) return;
+
+        if (res.data && res.data.diverted === true) {
+          sessionStorage.setItem('erp_session_diverted', 'true');
+          if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
+            window.location.replace(res.data.redirectTo || '/decoy/portal');
+          }
+        } else if (res.data && res.data.diverted === false) {
+          if (sessionStorage.getItem('erp_session_diverted') === 'true') {
+            sessionStorage.removeItem('erp_session_diverted');
+            if (typeof window !== 'undefined' && window.location.pathname === '/decoy/portal') {
+              const currentRole = user?.role?.toLowerCase() || 'student';
+              window.location.replace(`/${currentRole}/dashboard`);
+            }
+          }
+        }
+      } catch (err: any) {
+        if (!isMounted) return;
+        const respData = err?.response?.data;
+        const status = err?.response?.status;
+
+        // If diverted 403 returned
+        if (respData?.diverted === true || respData?.redirectTo === '/decoy/portal') {
+          sessionStorage.setItem('erp_session_diverted', 'true');
+          if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
+            window.location.replace('/decoy/portal');
+          }
+        } else if (
+          status === 403 &&
+          (respData?.message?.includes('ACCOUNT_BLOCKED') || respData?.error?.includes('ACCOUNT_BLOCKED'))
+        ) {
+          // Account was permanently or temporarily blocked by SOC Administrator
+          sessionStorage.removeItem('erp_token');
+          sessionStorage.removeItem('erp_user');
+          sessionStorage.removeItem('erp_session_diverted');
+          setToken(null);
+          setUser(null);
+          if (typeof window !== 'undefined') {
+            window.location.replace('/login?error=ACCOUNT_BLOCKED');
+          }
+        } else if (status === 401) {
+          // Revoked or expired session
+          sessionStorage.removeItem('erp_token');
+          sessionStorage.removeItem('erp_user');
+          sessionStorage.removeItem('erp_session_diverted');
+          setToken(null);
+          setUser(null);
+          if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+            window.location.replace('/login?session=expired');
+          }
+        }
+      }
+    };
+
+    // Check immediately on auth mount and poll every 2 seconds
+    checkSessionState();
+    const interval = setInterval(checkSessionState, 2000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, [token, user?.role]);
 
   const login = async (identifier: string, password: string, role?: UserRole): Promise<User> => {
     setIsLoading(true);
