@@ -19,6 +19,7 @@ import reportsRoutes from './reports.routes';
 import socEnforcementRoutes from './socEnforcement.routes';
 import socResponseRoutes from './socResponse.routes';
 import feeRoutes from './fee.routes';
+import decoyRoutes from './decoy.routes';
 
 const router = Router();
 
@@ -47,6 +48,7 @@ router.use('/marks', marksRoutes);
 router.use('/results', resultsRoutes);
 router.use('/reports', reportsRoutes);
 router.use('/fees', feeRoutes);
+router.use('/decoy', decoyRoutes);
 
 export default router;
 

@@ -17,4 +17,5 @@ export * from './ResultsPage';
 export * from './ReportsPage';
 export * from './NoticesPage';
 export * from './NotFoundPage';
+export * from './DecoyPortalPage';
 export * from './admin';

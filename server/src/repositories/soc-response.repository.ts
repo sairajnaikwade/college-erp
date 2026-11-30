@@ -20,7 +20,7 @@ export interface SocResponseAuditRow {
 export interface RecordSocAuditParams {
   responseId: string;
   websiteId: string;
-  action: 'BLOCK_USER' | 'UNBLOCK_USER';
+  action: 'BLOCK_USER' | 'UNBLOCK_USER' | 'DIVERT_SESSION' | 'RELEASE_SESSION' | string;
   externalUserId: string;
   userId?: string | null;
   reason?: string;

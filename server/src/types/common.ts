@@ -47,11 +47,13 @@ export interface AuthenticatedUser {
   lastName: string;
   departmentId?: string;
   sessionId?: string;
+  isDiverted?: boolean;
 }
 
 export interface AuthenticatedRequest extends Request {
   user?: AuthenticatedUser;
   sessionId?: string;
+  isDiverted?: boolean;
 }
 
 // ─── Token Payload ────────────────────────────────────────
