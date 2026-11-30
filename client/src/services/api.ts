@@ -2,70 +2,43 @@ import axios from 'axios';
 import type { AxiosInstance, AxiosResponse, AxiosError, InternalAxiosRequestConfig } from 'axios';
 
 /**
- * In-memory active staging key cache (ephemeral, zero disk persistence).
+ * Module-scoped in-memory staging gateway access key.
+ * Stored strictly in volatile JavaScript runtime memory.
+ * NEVER embedded in build bundles, written to localStorage, sessionStorage, cookies, or URL query parameters.
  */
 let memoryStagingKey: string | null = null;
 
 /**
- * Retrieve the active staging access key from secure configuration sources:
- * 1. Active in-memory session key
- * 2. Build-time Vite environment variable:
- *    - VITE_STAGING_ACCESS_SECRET / STAGING_ACCESS_SECRET (matches backend configuration)
- *    - VITE_STAGING_ACCESS_KEY / STAGING_ACCESS_KEY
- * 3. Ephemeral tab-isolated sessionStorage: erp_staging_key
- *
- * NOTE: Per security policy, credentials are NEVER stored in localStorage or read from URL query parameters.
+ * Retrieve the active staging gateway access key from JavaScript module memory.
  */
 export function getStagingAccessKey(): string | null {
-  // 1. In-memory active key
   if (memoryStagingKey && memoryStagingKey.trim()) {
     return memoryStagingKey.trim().replace(/^["']|["']$/g, '');
   }
-
-  // 2. Check build-time environment variable (supports both SECRET and KEY naming conventions)
-  const envKey = (
-    (import.meta.env.VITE_STAGING_ACCESS_SECRET as string | undefined) ||
-    (import.meta.env.STAGING_ACCESS_SECRET as string | undefined) ||
-    (import.meta.env.VITE_STAGING_ACCESS_KEY as string | undefined) ||
-    (import.meta.env.STAGING_ACCESS_KEY as string | undefined)
-  );
-
-  if (envKey && envKey.trim()) {
-    const cleanKey = envKey.trim().replace(/^["']|["']$/g, '');
-    memoryStagingKey = cleanKey;
-    try {
-      sessionStorage.setItem('erp_staging_key', cleanKey);
-    } catch (_e) {}
-    return cleanKey;
-  }
-
-  // 3. Ephemeral sessionStorage (tab-isolated)
-  try {
-    const sessionKey = sessionStorage.getItem('erp_staging_key');
-    if (sessionKey && sessionKey.trim()) {
-      const cleanKey = sessionKey.trim().replace(/^["']|["']$/g, '');
-      memoryStagingKey = cleanKey;
-      return cleanKey;
-    }
-  } catch (_e) {}
-
   return null;
 }
 
 /**
- * Explicitly save the staging access key to ephemeral session memory and update defaults.
- * Credentials are stored in memory and tab-isolated sessionStorage only.
+ * Save the staging gateway access key in JavaScript module memory for the active browser session.
+ * Updates the Axios client defaults and active memory store.
  */
 export function setStagingAccessKey(key: string): void {
   const cleanKey = key.trim().replace(/^["']|["']$/g, '');
   if (cleanKey) {
     memoryStagingKey = cleanKey;
-    try {
-      sessionStorage.setItem('erp_staging_key', cleanKey);
-    } catch (_e) {}
     if (apiClient?.defaults?.headers?.common) {
       apiClient.defaults.headers.common['X-Staging-Access-Key'] = cleanKey;
     }
+  }
+}
+
+/**
+ * Clear the in-memory staging access key.
+ */
+export function clearStagingAccessKey(): void {
+  memoryStagingKey = null;
+  if (apiClient?.defaults?.headers?.common) {
+    delete apiClient.defaults.headers.common['X-Staging-Access-Key'];
   }
 }
 

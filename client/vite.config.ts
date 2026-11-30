@@ -8,7 +8,6 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
-  envPrefix: ['VITE_', 'STAGING_'],
   server: {
     port: 5173,
     proxy: {
