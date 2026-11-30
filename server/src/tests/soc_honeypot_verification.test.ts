@@ -43,13 +43,13 @@ async function runHoneypotVerification(): Promise<void> {
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
-  const responseSecret = env.socResponseSecret || env.socCopilotSecret;
+  const responseSecret = env.socResponseSecret;
 
   try {
     // ──────────────────────────────────────────────────────────────────────────
-    // 1. Verify Authentication & HMAC Contract
+    // 1. Verify Authentication & Strict HMAC Contract (Identical to SOC)
     // ──────────────────────────────────────────────────────────────────────────
-    console.log('Test 1: Verify HMAC Authentication on /api/soc/response/divert-honeypot');
+    console.log('Test 1: Verify Strict HMAC Authentication on /api/soc/response/divert-honeypot');
 
     const testTimestamp = Math.floor(Date.now() / 1000).toString();
     const testSessionA = `sess-attacker-${Date.now()}`;
@@ -104,6 +104,21 @@ async function runHoneypotVerification(): Promise<void> {
     });
     assert.strictEqual(expiredRes.status, 401, 'Expired timestamp must return 401');
     console.log('  [PASS] Expired timestamp (>5m) rejected with 401 Unauthorized');
+
+    // 1d. Alternative key derivation (sha256-derived) -> 401 (proves derivations are eliminated)
+    const derivedKey = crypto.createHash('sha256').update(responseSecret).digest('hex');
+    const derivedSig = createHmacSignature(validDivertBody, testTimestamp, derivedKey);
+    const derivedRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': derivedSig,
+      },
+      body: validDivertBody,
+    });
+    assert.strictEqual(derivedRes.status, 401, 'Derived key HMAC signature must be rejected with 401');
+    console.log('  [PASS] Alternative derived-key signature strictly rejected with 401 Unauthorized');
 
     // ──────────────────────────────────────────────────────────────────────────
     // 2. Tenant Isolation Enforcement (Reject WEB-001 & WEB-002)
