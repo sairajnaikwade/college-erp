@@ -12,6 +12,69 @@ import { sessionRepository } from '../repositories/session.repository';
 import { generateToken, hashToken, generateSessionSecret } from '../utils/token';
 import { authService } from '../services/auth.service';
 
+interface SocActionResponseBody {
+  success: boolean;
+  response_id?: string;
+  action?: string;
+  status: string;
+  external_user_id?: string;
+  session_id?: string;
+  user_id?: string;
+  incident_id?: string;
+  message?: string;
+}
+
+interface DecoySessionStatusResponse {
+  success: boolean;
+  diverted: boolean;
+  sessionId?: string | null;
+  incidentId?: string | null;
+  responseId?: string | null;
+  divertedAt?: string | null;
+  redirectTo?: string | null;
+}
+
+interface DivertedNoticeResponse {
+  success: boolean;
+  diverted: boolean;
+  redirectTo: string;
+  message?: string;
+  timestamp?: string;
+}
+
+interface DecoyStudentsResponse {
+  success: boolean;
+  message: string;
+  data: unknown[];
+  timestamp?: string;
+}
+
+function assertIsSocActionResponse(data: unknown): asserts data is SocActionResponseBody {
+  assert.ok(typeof data === 'object' && data !== null, 'Response must be an object');
+  assert.ok('status' in data, 'Response must contain status');
+  assert.ok(typeof data.status === 'string', 'Response status must be a string');
+}
+
+function assertIsDecoySessionStatus(data: unknown): asserts data is DecoySessionStatusResponse {
+  assert.ok(typeof data === 'object' && data !== null, 'Response must be an object');
+  assert.ok('diverted' in data, 'Response must contain diverted property');
+  assert.ok(typeof data.diverted === 'boolean', 'diverted must be a boolean');
+}
+
+function assertIsDivertedNoticeResponse(data: unknown): asserts data is DivertedNoticeResponse {
+  assert.ok(typeof data === 'object' && data !== null, 'Response must be an object');
+  assert.ok('diverted' in data, 'Response must contain diverted property');
+  assert.ok(typeof data.diverted === 'boolean', 'diverted must be a boolean');
+  assert.ok('redirectTo' in data, 'Response must contain redirectTo property');
+  assert.ok(typeof data.redirectTo === 'string', 'redirectTo must be a string');
+}
+
+function assertIsDecoyStudentsResponse(data: unknown): asserts data is DecoyStudentsResponse {
+  assert.ok(typeof data === 'object' && data !== null, 'Response must be an object');
+  assert.ok('data' in data, 'Response must contain data property');
+  assert.ok(Array.isArray(data.data), 'data must be an array');
+}
+
 function createHmacSignature(rawBody: string, timestamp: string, secret: string): string {
   const canonicalMessage = `${timestamp}.${rawBody}`;
   return crypto.createHmac('sha256', secret).update(canonicalMessage, 'utf8').digest('hex');
@@ -122,6 +185,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
 
     assert.strictEqual(blockRes.status, 200, 'Block user command must succeed');
     const blockData = await blockRes.json();
+    assertIsSocActionResponse(blockData);
     assert.strictEqual(blockData.status, 'APPLIED');
     console.log('  [PASS] Admin Block command dispatched and applied in ERP database');
 
@@ -281,6 +345,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
     });
     assert.strictEqual(attackerStatusRes.status, 200);
     const attackerStatus = await attackerStatusRes.json();
+    assertIsDecoySessionStatus(attackerStatus);
     assert.strictEqual(attackerStatus.diverted, true, 'Attacker session must be marked diverted');
     assert.strictEqual(attackerStatus.redirectTo, '/decoy/portal', 'Attacker must be directed to /decoy/portal');
     console.log('  [PASS] /api/decoy/session-status returns diverted: true, redirectTo: /decoy/portal');
@@ -291,6 +356,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
     });
     assert.strictEqual(attackerNoticeRes.status, 403, 'Real ERP API must return 403 Forbidden');
     const attackerNoticeData = await attackerNoticeRes.json();
+    assertIsDivertedNoticeResponse(attackerNoticeData);
     assert.strictEqual(attackerNoticeData.diverted, true);
     assert.strictEqual(attackerNoticeData.redirectTo, '/decoy/portal');
     console.log('  [PASS] Real ERP API (/api/notices) blocked with HTTP 403 & redirectTo: /decoy/portal');
@@ -301,6 +367,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
     });
     assert.strictEqual(attackerDecoyRes.status, 200, 'Decoy student API must return 200 OK');
     const attackerDecoyData = await attackerDecoyRes.json();
+    assertIsDecoyStudentsResponse(attackerDecoyData);
     assert.ok(attackerDecoyData.data.length > 0, 'Decoy API returns synthetic records');
     console.log('  [PASS] Synthetic decoy portal APIs accessible to attacker session');
 
@@ -310,6 +377,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
     });
     assert.strictEqual(innocentStatusRes.status, 200);
     const innocentStatus = await innocentStatusRes.json();
+    assertIsDecoySessionStatus(innocentStatus);
     assert.strictEqual(innocentStatus.diverted, false, 'Innocent session must NOT be diverted');
 
     const innocentNoticeRes = await fetch(`${baseUrl}/api/notices`, {
@@ -347,6 +415,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
       headers: { Authorization: `Bearer ${attackerToken}` },
     });
     const postReleaseStatus = await attackerStatusPostRelease.json();
+    assertIsDecoySessionStatus(postReleaseStatus);
     assert.strictEqual(postReleaseStatus.diverted, false, 'Diverted status cleared post-release');
 
     const attackerNoticePostRelease = await fetch(`${baseUrl}/api/notices`, {
@@ -363,7 +432,9 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
   }
 }
 
-runE2EBlockAndHoneypotVerification().catch((err) => {
-  console.error('\nE2E Verification Suite Failed:', err);
-  process.exit(1);
-});
+runE2EBlockAndHoneypotVerification()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('\nE2E Verification Suite Failed:', err);
+    process.exit(1);
+  });
