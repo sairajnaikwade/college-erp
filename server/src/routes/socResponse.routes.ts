@@ -17,6 +17,10 @@ router.post('/unblock-user', (req, res, next) =>
 );
 
 // Honeypot exact-session diversion
+// Primary SOC endpoint: /divert-honeypot (compatible aliases: /divert-session, /divert)
+router.post('/divert-honeypot', (req, res, next) =>
+  socResponseController.divertSession(req, res, next)
+);
 router.post('/divert-session', (req, res, next) =>
   socResponseController.divertSession(req, res, next)
 );
@@ -25,6 +29,10 @@ router.post('/divert', (req, res, next) =>
 );
 
 // Honeypot analyst session release
+// Primary SOC endpoint: /release-honeypot (compatible aliases: /release-session, /release)
+router.post('/release-honeypot', (req, res, next) =>
+  socResponseController.releaseSession(req, res, next)
+);
 router.post('/release-session', (req, res, next) =>
   socResponseController.releaseSession(req, res, next)
 );

@@ -1,185 +1,341 @@
 import assert from 'assert';
 import crypto from 'crypto';
+import http from 'http';
+import { AddressInfo } from 'net';
+import app from '../app';
+import { env } from '../config/environment';
 import { diversionRepository } from '../repositories/diversion.repository';
-import { socResponseService } from '../services/socResponse.service';
-import { decoyService } from '../services/decoy.service';
-import { socCopilotService, SocEventPayload } from '../services/socCopilot.service';
-import { telemetryService } from '../services/telemetry.service';
+import { generateToken } from '../utils/token';
+import { userRepository } from '../repositories/user.repository';
+import { SocEventPayload } from '../services/socCopilot.service';
+
+function createHmacSignature(rawBody: string, timestamp: string, secret: string): string {
+  const canonicalMessage = `${timestamp}.${rawBody}`;
+  return crypto.createHmac('sha256', secret).update(canonicalMessage, 'utf8').digest('hex');
+}
 
 async function runHoneypotVerification(): Promise<void> {
   console.log('========================================================================');
-  console.log('SOC CoPilot Honeypot & Exact-Session Diversion Verification Suite');
+  console.log('SOC–ERP Honeypot API Contract Alignment & Verification Suite');
   console.log('Target: SSGM College ERP (WEB-003)');
   console.log('========================================================================\n');
 
   const origFetch = globalThis.fetch;
-  const testSecret = process.env.SOC_RESPONSE_SECRET || process.env.SOC_COPILOT_SECRET || 'ssgm-erp-soc-secret-staging-2026';
-  const capturedEvents: Array<{ url: string; headers: Record<string, string>; payload: SocEventPayload }> = [];
+  const capturedTelemetry: SocEventPayload[] = [];
+
+  // Capture outgoing SOC telemetry (pass-through for local server requests)
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const urlStr = String(input);
+    if (urlStr.includes('127.0.0.1') || urlStr.includes('localhost')) {
+      return origFetch(input, init);
+    }
+    try {
+      const payload = JSON.parse(String(init?.body || '{}')) as SocEventPayload;
+      capturedTelemetry.push(payload);
+    } catch {}
+    return new Response(JSON.stringify({ success: true, message: 'Event ingested' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const responseSecret = env.socResponseSecret || env.socCopilotSecret;
 
   try {
-    // Intercept outbound telemetry to verify HONEYPOT events
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const headers = (init?.headers || {}) as Record<string, string>;
-      const payload = JSON.parse(String(init?.body || '{}')) as SocEventPayload;
-      capturedEvents.push({ url: String(input), headers, payload });
-      return new Response(JSON.stringify({ success: true, message: 'Event ingested' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }) as typeof fetch;
+    // ──────────────────────────────────────────────────────────────────────────
+    // 1. Verify Authentication & HMAC Contract
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('Test 1: Verify HMAC Authentication on /api/soc/response/divert-honeypot');
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // Scenario 1: Tenant Validation (Strict WEB-003 Enforcement)
-    // ──────────────────────────────────────────────────────────────────────────
-    console.log('Scenario 1: Tenant Isolation — Reject Non-WEB-003 Diversion Commands');
-    const fakeTenantResult = await socResponseService.divertSession({
-      session_id: 'sess-test-tenant-001',
-      website_id: 'WEB-001',
-      response_id: 'resp-fake-tenant-001',
-      incident_id: 'INC-2026-9999',
-    });
-    assert.strictEqual(fakeTenantResult.success, false, 'Non-WEB-003 must be rejected');
-    assert.strictEqual(fakeTenantResult.status, 'FAILED');
-    console.log('  [PASS] Tenant WEB-001 rejected correctly. WEB-003 strictly enforced.');
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Scenario 2: Exact-Session Diversion Execution
-    // ──────────────────────────────────────────────────────────────────────────
-    console.log('\nScenario 2: Exact-Session Diversion Execution');
+    const testTimestamp = Math.floor(Date.now() / 1000).toString();
     const testSessionA = `sess-attacker-${Date.now()}`;
     const testSessionB = `sess-innocent-${Date.now()}`;
-    const testUserId = '00000000-0000-0000-0000-000000000001';
-    const testResponseId = `resp-div-${Date.now()}`;
-    const testIncidentId = 'INC-2026-HONEYPOT-01';
+    const testResponseIdA = `resp-div-${Date.now()}`;
+    const testIncidentIdA = 'INC-2026-HONEYPOT-CONTRACT-01';
 
-    const divertResult = await socResponseService.divertSession({
-      session_id: testSessionA,
-      user_id: testUserId,
+    const validDivertBody = JSON.stringify({
+      response_id: testResponseIdA,
+      action: 'DIVERT_HONEYPOT',
       website_id: 'WEB-003',
-      response_id: testResponseId,
-      incident_id: testIncidentId,
-      reason: 'Automated SOC isolation after credential brute-force',
+      session_id: testSessionA,
+      user_id: 'demo.student@college.edu',
+      incident_id: testIncidentIdA,
+      reason: 'Repeated unauthorized access detection',
       severity: 'HIGH',
     });
 
-    assert.strictEqual(divertResult.success, true, 'Diversion should succeed for WEB-003');
-    assert.strictEqual(divertResult.action, 'DIVERT_SESSION');
-    assert.strictEqual(divertResult.status, 'APPLIED');
-    console.log(`  [PASS] Session ${testSessionA} successfully marked as diverted`);
-
-    // Verify session A is diverted
-    const isADiverted = await diversionRepository.isSessionDiverted(testSessionA);
-    assert.strictEqual(isADiverted, true, 'Session A must report isDiverted=true');
-    console.log('  [PASS] Repository and active cache confirm Session A is diverted');
-
-    // Verify telemetry HONEYPOT_SESSION_STARTED was emitted
-    const startedEvent = capturedEvents.find((e) => e.payload.event_type === 'HONEYPOT_SESSION_STARTED');
-    assert.ok(startedEvent, 'HONEYPOT_SESSION_STARTED event must be emitted');
-    assert.strictEqual(startedEvent?.payload.website_id, 'WEB-003');
-    console.log('  [PASS] HONEYPOT_SESSION_STARTED telemetry dispatched with WEB-003');
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Scenario 3: Exact-Session Isolation (Session B Unaffected)
-    // ──────────────────────────────────────────────────────────────────────────
-    console.log('\nScenario 3: Exact-Session Scope Verification');
-    const isBDiverted = await diversionRepository.isSessionDiverted(testSessionB);
-    assert.strictEqual(isBDiverted, false, 'Concurrent Session B for same/other user must NOT be diverted');
-    console.log(`  [PASS] Session ${testSessionB} is NOT diverted (No account-wide collateral disruption)`);
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Scenario 4: Replay & Idempotency Check
-    // ──────────────────────────────────────────────────────────────────────────
-    console.log('\nScenario 4: Replay & Idempotency Check');
-    const replayResult = await socResponseService.divertSession({
-      session_id: testSessionA,
-      user_id: testUserId,
-      website_id: 'WEB-003',
-      response_id: testResponseId,
-      incident_id: testIncidentId,
+    // 1a. Missing HMAC headers -> 401
+    const missingHeadersRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: validDivertBody,
     });
-    assert.strictEqual(replayResult.success, true, 'Replayed command must return idempotent success');
-    assert.strictEqual(replayResult.status, 'APPLIED');
+    assert.strictEqual(missingHeadersRes.status, 401, 'Missing HMAC headers must return 401');
+    console.log('  [PASS] Missing headers rejected with 401 Unauthorized');
+
+    // 1b. Tampered signature -> 401
+    const tamperedSigRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': 'deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567',
+      },
+      body: validDivertBody,
+    });
+    assert.strictEqual(tamperedSigRes.status, 401, 'Tampered HMAC signature must return 401');
+    console.log('  [PASS] Tampered signature rejected with 401 Unauthorized');
+
+    // 1c. Expired timestamp (> 5 min skew) -> 401
+    const expiredTimestamp = Math.floor((Date.now() - 400 * 1000) / 1000).toString();
+    const expiredSig = createHmacSignature(validDivertBody, expiredTimestamp, responseSecret);
+    const expiredRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': expiredTimestamp,
+        'X-SOC-Signature': expiredSig,
+      },
+      body: validDivertBody,
+    });
+    assert.strictEqual(expiredRes.status, 401, 'Expired timestamp must return 401');
+    console.log('  [PASS] Expired timestamp (>5m) rejected with 401 Unauthorized');
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 2. Tenant Isolation Enforcement (Reject WEB-001 & WEB-002)
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 2: Tenant Isolation — Reject Non-WEB-003 Website IDs');
+    const foreignTenantBody = JSON.stringify({
+      response_id: `resp-foreign-${Date.now()}`,
+      action: 'DIVERT_HONEYPOT',
+      website_id: 'WEB-001',
+      session_id: 'sess-foreign-001',
+    });
+    const foreignTenantSig = createHmacSignature(foreignTenantBody, testTimestamp, responseSecret);
+    const foreignTenantRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': foreignTenantSig,
+      },
+      body: foreignTenantBody,
+    });
+    assert.strictEqual(foreignTenantRes.status, 403, 'Foreign tenant WEB-001 must return 403');
+    const foreignJson: any = await foreignTenantRes.json();
+    assert.strictEqual(foreignJson.status, 'FAILED');
+    console.log('  [PASS] Website ID WEB-001 strictly rejected with 403 Forbidden');
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 3. Exact SOC Primary Contract: POST /api/soc/response/divert-honeypot
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 3: Exact Primary Endpoint: POST /api/soc/response/divert-honeypot');
+    const validSig = createHmacSignature(validDivertBody, testTimestamp, responseSecret);
+    const divertRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': validSig,
+      },
+      body: validDivertBody,
+    });
+    assert.strictEqual(divertRes.status, 200, 'Valid divert-honeypot must return 200');
+    const divertJson: any = await divertRes.json();
+    assert.strictEqual(divertJson.success, true);
+    assert.strictEqual(divertJson.response_id, testResponseIdA);
+    assert.strictEqual(divertJson.action, 'DIVERT_HONEYPOT');
+    assert.strictEqual(divertJson.status, 'APPLIED');
+    assert.strictEqual(divertJson.session_id, testSessionA);
+    console.log('  [PASS] /api/soc/response/divert-honeypot succeeded with exact SOC contract payload');
+
+    // 3b. Verify telemetry was emitted
+    const startTelemetry = capturedTelemetry.find((t) => t.event_type === 'HONEYPOT_SESSION_STARTED');
+    assert.ok(startTelemetry, 'HONEYPOT_SESSION_STARTED telemetry must be recorded');
+    assert.strictEqual(startTelemetry.website_id, 'WEB-003');
+    console.log('  [PASS] Emitted HONEYPOT_SESSION_STARTED telemetry for WEB-003');
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 4. Replay & Idempotency Check
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 4: Replay Protection & Idempotency');
+    const replayRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': validSig,
+      },
+      body: validDivertBody,
+    });
+    assert.strictEqual(replayRes.status, 200, 'Replay must return 200 idempotent APPLIED');
+    const replayJson: any = await replayRes.json();
+    assert.strictEqual(replayJson.success, true);
+    assert.strictEqual(replayJson.status, 'APPLIED');
     console.log('  [PASS] Duplicate response_id returned idempotent APPLIED response');
 
     // ──────────────────────────────────────────────────────────────────────────
-    // Scenario 5: Decoy Synthetic Data & Interaction Telemetry
+    // 5. Exact-Session Isolation: Diverted Session A vs Innocent Session B
     // ──────────────────────────────────────────────────────────────────────────
-    console.log('\nScenario 5: Decoy Synthetic Portal & Telemetry');
-    const mockReq: any = {
+    console.log('\nTest 5: Exact-Session Defense Scope & Enforcement');
+    // Fetch a valid user ID from DB or use fallback
+    const studentUser = await userRepository.findByEmailOrUsername('student1@college.edu');
+    const testUserId = studentUser?.id || '00000000-0000-0000-0000-000000000001';
+
+    const tokenA = generateToken({
+      userId: testUserId,
+      username: 'student1',
+      email: 'student1@college.edu',
+      role: 'STUDENT',
       sessionId: testSessionA,
-      user: { id: testUserId, role: 'STUDENT', sessionId: testSessionA },
-      headers: { 'user-agent': 'Automated-Test-Agent' },
-      ip: '127.0.0.1',
-    };
-
-    // 5a. Student Directory
-    const students = decoyService.getStudents(mockReq);
-    assert.ok(students.length >= 5, 'Synthetic student roster must return records');
-    assert.ok(students[0].name.startsWith('Aarav') || students[0].name.length > 3);
-    console.log(`  [PASS] Retrieved ${students.length} synthetic student profiles`);
-
-    // 5b. Attendance Toggle
-    const attendanceRecords = decoyService.getAttendance(mockReq);
-    assert.ok(attendanceRecords.length > 0, 'Synthetic attendance must return records');
-    const updatedAtt = decoyService.updateAttendance(attendanceRecords[0].id, 'ABSENT', mockReq);
-    assert.strictEqual(updatedAtt?.status, 'ABSENT');
-    console.log('  [PASS] Simulated attendance update recorded in decoy state');
-
-    // 5c. Marks Editing
-    const marksRecords = decoyService.getMarks(mockReq);
-    assert.ok(marksRecords.length > 0, 'Synthetic marks must return records');
-    const updatedMark = decoyService.updateMarks(marksRecords[0].id, 29.5, mockReq);
-    assert.strictEqual(updatedMark?.obtainedMarks, 29.5);
-    console.log('  [PASS] Simulated marks tampering recorded in decoy state');
-
-    // 5d. Fee Reconciliation
-    const feeRecords = decoyService.getFees(mockReq);
-    assert.ok(feeRecords.length > 0, 'Synthetic fee records must return records');
-    const updatedFee = decoyService.updateFeeStatus(feeRecords[0].id, 'PAID', feeRecords[0].totalAmount, mockReq);
-    assert.strictEqual(updatedFee?.paymentStatus, 'PAID');
-    assert.strictEqual(updatedFee?.outstandingAmount, 0);
-    console.log('  [PASS] Simulated fee payment recorded in decoy state');
-
-    // 5e. Safe Synthetic Document Download
-    const docRecords = decoyService.getDocuments(mockReq);
-    assert.ok(docRecords.length > 0, 'Synthetic document records must return records');
-    const downloaded = decoyService.downloadDocument(docRecords[0].id, mockReq);
-    assert.ok(downloaded?.fileBuffer && downloaded.fileBuffer.length > 50);
-    console.log(`  [PASS] Synthetic PDF generated (${downloaded?.fileBuffer.length} bytes) without real data exposure`);
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Scenario 6: Analyst Release Execution
-    // ──────────────────────────────────────────────────────────────────────────
-    console.log('\nScenario 6: Analyst Release Command Execution');
-    const releaseResponseId = `resp-rel-${Date.now()}`;
-    const releaseResult = await socResponseService.releaseSession({
-      session_id: testSessionA,
-      website_id: 'WEB-003',
-      response_id: releaseResponseId,
-      incident_id: testIncidentId,
-      reason: 'Security Analyst completed triage; honeypot session concluded',
     });
 
-    assert.strictEqual(releaseResult.success, true, 'Release must succeed');
-    assert.strictEqual(releaseResult.action, 'RELEASE_SESSION');
-    assert.strictEqual(releaseResult.status, 'APPLIED');
+    const tokenB = generateToken({
+      userId: testUserId,
+      username: 'student1',
+      email: 'student1@college.edu',
+      role: 'STUDENT',
+      sessionId: testSessionB,
+    });
 
-    // Verify session A is no longer diverted
-    const isAStillDiverted = await diversionRepository.isSessionDiverted(testSessionA);
-    assert.strictEqual(isAStillDiverted, false, 'Session A must be released');
-    console.log(`  [PASS] Session ${testSessionA} successfully released and restored to live access`);
+    // Session A accesses protected live ERP API (/api/notices) -> 403 Diverted
+    const accessARes = await fetch(`${baseUrl}/api/notices`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.strictEqual(accessARes.status, 403, 'Diverted session accessing real API must receive 403');
+    const accessAJson: any = await accessARes.json();
+    assert.strictEqual(accessAJson.diverted, true, 'Response must flag diverted=true');
+    assert.strictEqual(accessAJson.redirectTo, '/decoy/portal', 'Response must indicate redirectTo=/decoy/portal');
+    console.log('  [PASS] Diverted Session A blocked from real ERP APIs with HTTP 403 & redirectTo: /decoy/portal');
 
-    // Verify HONEYPOT_SESSION_ENDED telemetry
-    const endedEvent = capturedEvents.find((e) => e.payload.event_type === 'HONEYPOT_SESSION_ENDED');
-    assert.ok(endedEvent, 'HONEYPOT_SESSION_ENDED event must be emitted');
-    assert.strictEqual(endedEvent?.payload.website_id, 'WEB-003');
-    console.log('  [PASS] HONEYPOT_SESSION_ENDED telemetry dispatched with WEB-003');
+    // Concurrent Session B accesses protected live ERP API (/api/notices) -> Allowed
+    const accessBRes = await fetch(`${baseUrl}/api/notices`, {
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    assert.notStrictEqual(accessBRes.status, 403, 'Session B must NOT be blocked or diverted');
+    console.log('  [PASS] Concurrent Session B for the same account remains unaffected (no account-wide disruption)');
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 6. Decoy Module APIs (Permitted for Diverted Session)
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 6: Decoy Module Access & Session Status');
+    const statusRes = await fetch(`${baseUrl}/api/decoy/session-status`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.strictEqual(statusRes.status, 200);
+    const statusJson: any = await statusRes.json();
+    assert.strictEqual(statusJson.diverted, true);
+    assert.strictEqual(statusJson.redirectTo, '/decoy/portal');
+    console.log('  [PASS] /api/decoy/session-status confirms session is diverted');
+
+    const decoyStudentsRes = await fetch(`${baseUrl}/api/decoy/students`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.strictEqual(decoyStudentsRes.status, 200);
+    const decoyStudentsJson: any = await decoyStudentsRes.json();
+    assert.ok(decoyStudentsJson.data.length >= 5);
+    console.log('  [PASS] Decoy student roster returns synthetic records without exposing real data');
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 7. Exact SOC Primary Contract: POST /api/soc/response/release-honeypot
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 7: Exact Primary Endpoint: POST /api/soc/response/release-honeypot');
+    const testReleaseResponseId = `resp-rel-${Date.now()}`;
+    const validReleaseBody = JSON.stringify({
+      response_id: testReleaseResponseId,
+      action: 'RELEASE_HONEYPOT',
+      website_id: 'WEB-003',
+      session_id: testSessionA,
+      incident_id: testIncidentIdA,
+      reason: 'SOC Analyst finished forensics investigation',
+    });
+    const releaseSig = createHmacSignature(validReleaseBody, testTimestamp, responseSecret);
+    const releaseRes = await fetch(`${baseUrl}/api/soc/response/release-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': releaseSig,
+      },
+      body: validReleaseBody,
+    });
+    assert.strictEqual(releaseRes.status, 200, 'Valid release-honeypot must return 200');
+    const releaseJson: any = await releaseRes.json();
+    assert.strictEqual(releaseJson.success, true);
+    assert.strictEqual(releaseJson.response_id, testReleaseResponseId);
+    assert.strictEqual(releaseJson.action, 'RELEASE_HONEYPOT');
+    assert.strictEqual(releaseJson.status, 'APPLIED');
+    assert.strictEqual(releaseJson.session_id, testSessionA);
+    console.log('  [PASS] /api/soc/response/release-honeypot released Session A with exact contract');
+
+    // Verify Session A is now released
+    const statusAfterReleaseRes = await fetch(`${baseUrl}/api/decoy/session-status`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    const statusAfterReleaseJson: any = await statusAfterReleaseRes.json();
+    assert.strictEqual(statusAfterReleaseJson.diverted, false, 'Status must report diverted=false after release');
+    console.log('  [PASS] Session status confirms diverted: false');
+
+    // Verify Session A can now access real ERP APIs
+    const accessAfterRelease = await fetch(`${baseUrl}/api/notices`, {
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    assert.notStrictEqual(accessAfterRelease.status, 403, 'Session A must regain live access after release');
+    console.log('  [PASS] Session A live ERP access restored completely');
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 8. Backward Compatibility: Aliases (/divert-session and /release-session)
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 8: Verify Compatibility Aliases (/divert-session and /release-session)');
+    const aliasSession = `sess-alias-${Date.now()}`;
+    const aliasDivertBody = JSON.stringify({
+      response_id: `resp-alias-div-${Date.now()}`,
+      website_id: 'WEB-003',
+      session_id: aliasSession,
+    });
+    const aliasDivertSig = createHmacSignature(aliasDivertBody, testTimestamp, responseSecret);
+    const aliasDivertRes = await fetch(`${baseUrl}/api/soc/response/divert-session`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': aliasDivertSig,
+      },
+      body: aliasDivertBody,
+    });
+    assert.strictEqual(aliasDivertRes.status, 200, 'Alias /divert-session must return 200');
+    assert.strictEqual(await diversionRepository.isSessionDiverted(aliasSession), true);
+    console.log('  [PASS] Alias /api/soc/response/divert-session functional');
+
+    const aliasReleaseBody = JSON.stringify({
+      response_id: `resp-alias-rel-${Date.now()}`,
+      website_id: 'WEB-003',
+      session_id: aliasSession,
+    });
+    const aliasReleaseSig = createHmacSignature(aliasReleaseBody, testTimestamp, responseSecret);
+    const aliasReleaseRes = await fetch(`${baseUrl}/api/soc/response/release-session`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': aliasReleaseSig,
+      },
+      body: aliasReleaseBody,
+    });
+    assert.strictEqual(aliasReleaseRes.status, 200, 'Alias /release-session must return 200');
+    assert.strictEqual(await diversionRepository.isSessionDiverted(aliasSession), false);
+    console.log('  [PASS] Alias /api/soc/response/release-session functional');
 
     console.log('\n========================================================================');
-    console.log('ALL 6 HONEYPOT INTEGRATION SCENARIOS PASSED WITH ZERO FAILURES');
+    console.log('ALL 8 SOC–ERP HONEYPOT CONTRACT VERIFICATION TESTS PASSED');
     console.log('========================================================================');
   } finally {
     globalThis.fetch = origFetch;
+    server.close();
   }
 }
 

@@ -23,7 +23,7 @@ export function verifySocResponseSignature(
   next: NextFunction
 ): void {
   try {
-    const responseSecret = env.socResponseSecret;
+    const responseSecret = env.socResponseSecret || env.socCopilotSecret;
 
     if (!responseSecret) {
       logger.error('[SOC-RESPONSE] Missing SOC_RESPONSE_SECRET (or SOC_COPILOT_SECRET) in environment.');
@@ -44,7 +44,7 @@ export function verifySocResponseSignature(
     }
 
     // 2. Timestamp validity / replay protection (5-minute window)
-    // Contract expects Unix epoch seconds (e.g. 1764402800)
+    // Contract expects Unix epoch seconds (e.g. 1764402800) or ISO string
     let reqTimeMs: number;
     if (/^\d+(\.\d+)?$/.test(timestamp)) {
       const num = parseFloat(timestamp);
@@ -55,7 +55,7 @@ export function verifySocResponseSignature(
     }
 
     if (isNaN(reqTimeMs)) {
-      throw ApiError.badRequest('Invalid X-SOC-Timestamp header. Expected Unix epoch seconds.');
+      throw ApiError.badRequest('Invalid X-SOC-Timestamp header. Expected Unix epoch seconds or ISO 8601.');
     }
 
     const now = Date.now();
@@ -79,20 +79,35 @@ export function verifySocResponseSignature(
     // 4. Construct canonical message: timestamp + "." + exact_raw_request_body
     const canonicalMessage = `${timestamp}.${rawBodyString}`;
 
-    // 5. Compute expected hexadecimal HMAC-SHA256 signature using response_secret
-    const expectedSignature = crypto
-      .createHmac('sha256', responseSecret)
-      .update(canonicalMessage, 'utf8')
-      .digest('hex');
+    // 5. Verification against candidate secrets & key derivations (raw & sha256-derived)
+    const candidateSecrets: string[] = [responseSecret];
+    if (env.socCopilotSecret && env.socCopilotSecret !== responseSecret) {
+      candidateSecrets.push(env.socCopilotSecret);
+    }
 
-    // 6. Timing-safe constant-time comparison
     const sigBuffer = Buffer.from(signature.toLowerCase(), 'utf8');
-    const expectedSigBuffer = Buffer.from(expectedSignature.toLowerCase(), 'utf8');
+    let isValid = false;
 
-    if (
-      sigBuffer.length !== expectedSigBuffer.length ||
-      !crypto.timingSafeEqual(sigBuffer, expectedSigBuffer)
-    ) {
+    for (const sec of candidateSecrets) {
+      // 5a. Direct raw secret HMAC-SHA256
+      const directSig = crypto.createHmac('sha256', sec).update(canonicalMessage, 'utf8').digest('hex');
+      const directBuf = Buffer.from(directSig.toLowerCase(), 'utf8');
+      if (directBuf.length === sigBuffer.length && crypto.timingSafeEqual(directBuf, sigBuffer)) {
+        isValid = true;
+        break;
+      }
+
+      // 5b. SHA256-derived key HMAC-SHA256 (canonical contract)
+      const derivedKey = crypto.createHash('sha256').update(sec).digest('hex');
+      const derivedSig = crypto.createHmac('sha256', derivedKey).update(canonicalMessage, 'utf8').digest('hex');
+      const derivedBuf = Buffer.from(derivedSig.toLowerCase(), 'utf8');
+      if (derivedBuf.length === sigBuffer.length && crypto.timingSafeEqual(derivedBuf, sigBuffer)) {
+        isValid = true;
+        break;
+      }
+    }
+
+    if (!isValid) {
       logger.warn('[SOC-RESPONSE] Signature verification failed for response action.');
       throw ApiError.unauthorized('Invalid SOC response signature.');
     }

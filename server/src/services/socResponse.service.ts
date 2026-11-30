@@ -29,35 +29,52 @@ export interface SocUnblockUserDTO {
 }
 
 export interface SocDivertSessionDTO {
-  response_id: string;
+  response_id?: string;
+  responseId?: string;
+  id?: string;
   action?: string;
-  website_id: string;
+  command?: string;
+  website_id?: string;
+  websiteId?: string;
   incident_id?: string;
+  incidentId?: string;
   source_incident_id?: string;
   user_id?: string;
+  userId?: string;
   external_user_id?: string;
-  session_id: string;
+  session_id?: string;
+  sessionId?: string;
+  session_token?: string;
   reason?: string;
   severity?: string;
   issued_at?: string;
 }
 
 export interface SocReleaseSessionDTO {
-  response_id: string;
+  response_id?: string;
+  responseId?: string;
+  id?: string;
   action?: string;
-  website_id: string;
+  command?: string;
+  website_id?: string;
+  websiteId?: string;
   incident_id?: string;
+  incidentId?: string;
   source_incident_id?: string;
   user_id?: string;
+  userId?: string;
   external_user_id?: string;
-  session_id: string;
+  session_id?: string;
+  sessionId?: string;
+  session_token?: string;
   reason?: string;
   issued_at?: string;
 }
 
 export interface SocActionSuccessResponse {
   success: true;
-  action: 'BLOCK_USER' | 'UNBLOCK_USER' | 'DIVERT_SESSION' | 'RELEASE_SESSION';
+  response_id?: string;
+  action: 'BLOCK_USER' | 'UNBLOCK_USER' | 'DIVERT_SESSION' | 'RELEASE_SESSION' | 'DIVERT_HONEYPOT' | 'RELEASE_HONEYPOT' | string;
   status: 'APPLIED';
   external_user_id?: string;
   session_id?: string;
@@ -703,11 +720,12 @@ export class SocResponseService {
    * Target: WEB-003 only.
    */
   public async divertSession(dto: SocDivertSessionDTO): Promise<SocActionResponse> {
-    const responseId = (dto.response_id || '').trim();
-    const websiteId = (dto.website_id || '').trim();
-    const sessionId = (dto.session_id || '').trim();
-    const incidentId = (dto.incident_id || dto.source_incident_id || responseId).trim();
-    const userId = (dto.user_id || dto.external_user_id || '').trim();
+    const responseId = (dto.response_id || dto.responseId || dto.id || '').trim();
+    const websiteId = (dto.website_id || dto.websiteId || '').trim();
+    const sessionId = (dto.session_id || dto.sessionId || dto.session_token || '').trim();
+    const incidentId = (dto.incident_id || dto.incidentId || dto.source_incident_id || responseId).trim();
+    const userId = (dto.user_id || dto.userId || dto.external_user_id || '').trim();
+    const action = (dto.action || dto.command || 'DIVERT_HONEYPOT').trim();
     const reason = dto.reason || 'Incident investigation diversion policy triggered';
     const severity = dto.severity || 'HIGH';
     const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
@@ -739,7 +757,8 @@ export class SocResponseService {
       logger.info(`[SOC-RESPONSE] Replay detected for response_id ${responseId}: returning idempotent success`);
       return {
         success: true,
-        action: 'DIVERT_SESSION',
+        response_id: responseId,
+        action: action,
         status: 'APPLIED',
         session_id: sessionId,
         user_id: existingAudit.user_id || userId,
@@ -752,7 +771,10 @@ export class SocResponseService {
     // 4. Resolve internal user_id if possible
     let resolvedUserId: string | null = null;
     if (userId) {
-      const user = (await userRepository.findById(userId)) || (await userRepository.findByEmailOrUsername(userId));
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId);
+      const user = isUuid
+        ? await userRepository.findById(userId)
+        : await userRepository.findByEmailOrUsername(userId);
       if (user) resolvedUserId = user.id;
     }
 
@@ -772,7 +794,7 @@ export class SocResponseService {
       await socResponseRepository.recordAudit({
         responseId,
         websiteId,
-        action: 'DIVERT_SESSION',
+        action: action || 'DIVERT_SESSION',
         externalUserId: userId || sessionId,
         userId: resolvedUserId || undefined,
         reason,
@@ -807,7 +829,8 @@ export class SocResponseService {
 
       return {
         success: true,
-        action: 'DIVERT_SESSION',
+        response_id: responseId,
+        action: action,
         status: 'APPLIED',
         session_id: sessionId,
         user_id: resolvedUserId || userId || 'unknown',
@@ -831,10 +854,11 @@ export class SocResponseService {
    * Target: WEB-003 only.
    */
   public async releaseSession(dto: SocReleaseSessionDTO): Promise<SocActionResponse> {
-    const responseId = (dto.response_id || '').trim();
-    const websiteId = (dto.website_id || '').trim();
-    const sessionId = (dto.session_id || '').trim();
-    const incidentId = (dto.incident_id || dto.source_incident_id || '').trim();
+    const responseId = (dto.response_id || dto.responseId || dto.id || '').trim();
+    const websiteId = (dto.website_id || dto.websiteId || '').trim();
+    const sessionId = (dto.session_id || dto.sessionId || dto.session_token || '').trim();
+    const incidentId = (dto.incident_id || dto.incidentId || dto.source_incident_id || '').trim();
+    const action = (dto.action || dto.command || 'RELEASE_HONEYPOT').trim();
     const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
 
     // 1. Validate required fields
@@ -863,7 +887,8 @@ export class SocResponseService {
     if (existingAudit && existingAudit.status === 'SUCCESS') {
       return {
         success: true,
-        action: 'RELEASE_SESSION',
+        response_id: responseId,
+        action: action,
         status: 'APPLIED',
         session_id: sessionId,
         released_at: existingAudit.processed_at.toISOString(),
@@ -895,7 +920,7 @@ export class SocResponseService {
       await socResponseRepository.recordAudit({
         responseId,
         websiteId,
-        action: 'RELEASE_SESSION',
+        action: action || 'RELEASE_SESSION',
         externalUserId: released?.user_id || sessionId,
         userId: released?.user_id || undefined,
         reason: dto.reason || 'SOC Analyst released diverted session',
@@ -928,7 +953,8 @@ export class SocResponseService {
 
       return {
         success: true,
-        action: 'RELEASE_SESSION',
+        response_id: responseId,
+        action: action,
         status: 'APPLIED',
         session_id: sessionId,
         released_at: new Date().toISOString(),
