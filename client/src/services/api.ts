@@ -2,53 +2,50 @@ import axios from 'axios';
 import type { AxiosInstance, AxiosResponse, AxiosError, InternalAxiosRequestConfig } from 'axios';
 
 /**
- * Retrieve the active staging access key from available sources:
- * 1. Build-time Vite env: import.meta.env.VITE_STAGING_ACCESS_KEY
- * 2. URL search parameters: ?staging_key=... or ?key=...
- * 3. sessionStorage: erp_staging_key
- * 4. localStorage: erp_staging_key
+ * In-memory active staging key cache (ephemeral, zero disk persistence).
+ */
+let memoryStagingKey: string | null = null;
+
+/**
+ * Retrieve the active staging access key from secure configuration sources:
+ * 1. Active in-memory session key
+ * 2. Build-time Vite environment variable:
+ *    - VITE_STAGING_ACCESS_SECRET / STAGING_ACCESS_SECRET (matches backend configuration)
+ *    - VITE_STAGING_ACCESS_KEY / STAGING_ACCESS_KEY
+ * 3. Ephemeral tab-isolated sessionStorage: erp_staging_key
+ *
+ * NOTE: Per security policy, credentials are NEVER stored in localStorage or read from URL query parameters.
  */
 export function getStagingAccessKey(): string | null {
-  // 1. Check URL query parameters (useful for direct shared staging links)
-  if (typeof window !== 'undefined' && window.location?.search) {
-    const params = new URLSearchParams(window.location.search);
-    const urlKey = params.get('staging_key') || params.get('key');
-    if (urlKey && urlKey.trim()) {
-      const cleanKey = urlKey.trim().replace(/^["']|["']$/g, '');
-      try {
-        sessionStorage.setItem('erp_staging_key', cleanKey);
-        localStorage.setItem('erp_staging_key', cleanKey);
-      } catch (_e) {
-        // storage disabled or private browsing
-      }
-      return cleanKey;
-    }
+  // 1. In-memory active key
+  if (memoryStagingKey && memoryStagingKey.trim()) {
+    return memoryStagingKey.trim().replace(/^["']|["']$/g, '');
   }
 
-  // 2. Check build-time Vite environment variable
-  const envKey = import.meta.env.VITE_STAGING_ACCESS_KEY as string | undefined;
+  // 2. Check build-time environment variable (supports both SECRET and KEY naming conventions)
+  const envKey = (
+    (import.meta.env.VITE_STAGING_ACCESS_SECRET as string | undefined) ||
+    (import.meta.env.STAGING_ACCESS_SECRET as string | undefined) ||
+    (import.meta.env.VITE_STAGING_ACCESS_KEY as string | undefined) ||
+    (import.meta.env.STAGING_ACCESS_KEY as string | undefined)
+  );
+
   if (envKey && envKey.trim()) {
     const cleanKey = envKey.trim().replace(/^["']|["']$/g, '');
+    memoryStagingKey = cleanKey;
     try {
       sessionStorage.setItem('erp_staging_key', cleanKey);
-      localStorage.setItem('erp_staging_key', cleanKey);
     } catch (_e) {}
     return cleanKey;
   }
 
-  // 3. Check sessionStorage
+  // 3. Ephemeral sessionStorage (tab-isolated)
   try {
     const sessionKey = sessionStorage.getItem('erp_staging_key');
     if (sessionKey && sessionKey.trim()) {
-      return sessionKey.trim().replace(/^["']|["']$/g, '');
-    }
-  } catch (_e) {}
-
-  // 4. Check localStorage
-  try {
-    const localKey = localStorage.getItem('erp_staging_key');
-    if (localKey && localKey.trim()) {
-      return localKey.trim().replace(/^["']|["']$/g, '');
+      const cleanKey = sessionKey.trim().replace(/^["']|["']$/g, '');
+      memoryStagingKey = cleanKey;
+      return cleanKey;
     }
   } catch (_e) {}
 
@@ -56,16 +53,19 @@ export function getStagingAccessKey(): string | null {
 }
 
 /**
- * Explicitly save the staging access key to storage and update defaults.
+ * Explicitly save the staging access key to ephemeral session memory and update defaults.
+ * Credentials are stored in memory and tab-isolated sessionStorage only.
  */
 export function setStagingAccessKey(key: string): void {
   const cleanKey = key.trim().replace(/^["']|["']$/g, '');
   if (cleanKey) {
+    memoryStagingKey = cleanKey;
     try {
       sessionStorage.setItem('erp_staging_key', cleanKey);
-      localStorage.setItem('erp_staging_key', cleanKey);
     } catch (_e) {}
-    apiClient.defaults.headers.common['X-Staging-Access-Key'] = cleanKey;
+    if (apiClient?.defaults?.headers?.common) {
+      apiClient.defaults.headers.common['X-Staging-Access-Key'] = cleanKey;
+    }
   }
 }
 

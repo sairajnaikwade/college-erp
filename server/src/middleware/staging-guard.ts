@@ -68,14 +68,13 @@ export function stagingAccessGuard(req: Request, _res: Response, next: NextFunct
     return next();
   }
 
-  // Check 2: Staging Access Secret Header or Query
+  // Check 2: Staging Access Secret Header (X-Staging-Access-Key or X-Staging-Secret)
   const expectedSecret = env.stagingAccessSecret;
   const isSecretConfigured = Boolean(expectedSecret && expectedSecret.length > 0);
 
   const rawKey =
     req.headers['x-staging-access-key'] ||
-    req.headers['x-staging-secret'] ||
-    req.query.staging_key;
+    req.headers['x-staging-secret'];
 
   let providedKey = '';
   if (Array.isArray(rawKey)) {
@@ -107,12 +106,10 @@ export function stagingAccessGuard(req: Request, _res: Response, next: NextFunct
   // Safe diagnostic log — NEVER logs actual secret or key values
   const hasAccessKeyHeader = Boolean(req.headers['x-staging-access-key']);
   const hasSecretHeader = Boolean(req.headers['x-staging-secret']);
-  const hasQueryKey = Boolean(req.query.staging_key);
 
   console.warn(
     `[STAGING GUARD] Access denied (403) for ${req.method} ${req.originalUrl || req.path} — ` +
     `Headers: [x-staging-access-key: ${hasAccessKeyHeader}, x-staging-secret: ${hasSecretHeader}, cf-access: ${hasCfAuth}, basic-auth: ${hasBasicHeader}] | ` +
-    `Query: [staging_key: ${hasQueryKey}] | ` +
     `Server Secret Configured: ${isSecretConfigured}`
   );
 

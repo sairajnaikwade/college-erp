@@ -161,8 +161,9 @@ async function runStagingSecurityTests() {
     });
     assert.strictEqual(optionsAllowed, true, 'FAIL: OPTIONS preflight must bypass staging guard');
 
-    // With staging_key in query
+    // With staging_key in query (strictly rejected per secure header-only policy)
     let queryAllowed = false;
+    let queryBlockedWith403 = false;
     const fakeReqQuery = {
       method: 'GET',
       path: '/api/overview',
@@ -171,9 +172,11 @@ async function runStagingSecurityTests() {
     } as unknown as Request;
     stagingAccessGuard(fakeReqQuery, fakeRes, (err?: any) => {
       if (!err) queryAllowed = true;
+      if (err && err.statusCode === 403) queryBlockedWith403 = true;
     });
-    assert.strictEqual(queryAllowed, true, 'FAIL: staging_key in query must be accepted');
-    console.log('  [PASS] stagingAccessGuard enforces access secret and rejects unauthenticated requests\n');
+    assert.strictEqual(queryAllowed, false, 'FAIL: staging_key in query must be rejected');
+    assert.strictEqual(queryBlockedWith403, true, 'FAIL: staging_key in query must return 403');
+    console.log('  [PASS] stagingAccessGuard enforces access secret via headers only and rejects query parameters\n');
 
     // ─── Test 7: Local Development Behavior Is Fully Preserved ─
     console.log('[TEST 7] Local development behavior preserved');
