@@ -63,11 +63,13 @@ import {
 } from '../pages';
 import AdminFeesPage from '../pages/AdminFeesPage';
 import StudentFeesPage from '../pages/StudentFeesPage';
+import { DecoyPortalPage } from '../pages/DecoyPortalPage';
 
 interface ProtectedRouteProps {
   allowedRole?: UserRole;
   allowDemoStudent?: boolean;
   allowDemoStaff?: boolean;
+  isDecoyRoute?: boolean;
   children: React.ReactNode;
 }
 
@@ -75,6 +77,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   allowedRole,
   allowDemoStudent = false,
   allowDemoStaff = false,
+  isDecoyRoute = false,
   children,
 }) => {
   const { isAuthenticated, user, isLoading } = useAuth();
@@ -90,6 +93,15 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" replace />;
+  }
+
+  // Exact-Session Honeypot diversion: If session is flagged diverted, enforce decoy portal
+  const isDiverted =
+    typeof window !== 'undefined' &&
+    sessionStorage.getItem('erp_session_diverted') === 'true';
+
+  if (isDiverted && !isDecoyRoute) {
+    return <Navigate to="/decoy/portal" replace />;
   }
 
   const isDesignatedDemoStudent =
@@ -298,6 +310,17 @@ export const AppRouter: React.FC = () => {
           </ProtectedRoute>
         }
       />
+
+      {/* Institutional Honeypot Decoy Portal */}
+      <Route
+        path="/decoy/portal"
+        element={
+          <ProtectedRoute isDecoyRoute>
+            <DecoyPortalPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/decoy" element={<Navigate to="/decoy/portal" replace />} />
 
       {/* 404 Catch-All */}
       <Route path="*" element={<NotFoundPage />} />

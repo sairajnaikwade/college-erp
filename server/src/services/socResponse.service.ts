@@ -2,6 +2,7 @@ import { getPool } from '../config/database';
 import { userRepository, UserRow } from '../repositories/user.repository';
 import { sessionRepository } from '../repositories/session.repository';
 import { socResponseRepository } from '../repositories/soc-response.repository';
+import { diversionRepository } from '../repositories/diversion.repository';
 import { env } from '../config/environment';
 import { logger } from '../utils/logger';
 import { telemetryService } from './telemetry.service';
@@ -27,12 +28,43 @@ export interface SocUnblockUserDTO {
   issued_at?: string;
 }
 
+export interface SocDivertSessionDTO {
+  response_id: string;
+  action?: string;
+  website_id: string;
+  incident_id?: string;
+  source_incident_id?: string;
+  user_id?: string;
+  external_user_id?: string;
+  session_id: string;
+  reason?: string;
+  severity?: string;
+  issued_at?: string;
+}
+
+export interface SocReleaseSessionDTO {
+  response_id: string;
+  action?: string;
+  website_id: string;
+  incident_id?: string;
+  source_incident_id?: string;
+  user_id?: string;
+  external_user_id?: string;
+  session_id: string;
+  reason?: string;
+  issued_at?: string;
+}
+
 export interface SocActionSuccessResponse {
   success: true;
-  action: 'BLOCK_USER' | 'UNBLOCK_USER';
+  action: 'BLOCK_USER' | 'UNBLOCK_USER' | 'DIVERT_SESSION' | 'RELEASE_SESSION';
   status: 'APPLIED';
-  external_user_id: string;
-  applied_at: string;
+  external_user_id?: string;
+  session_id?: string;
+  user_id?: string;
+  incident_id?: string;
+  applied_at?: string;
+  released_at?: string;
   message: string;
 }
 
@@ -663,6 +695,253 @@ export class SocResponseService {
       };
     } finally {
       client.release();
+    }
+  }
+
+  /**
+   * Securely diverts an exact browser session to the Honeypot Decoy Portal upon SOC CoPilot incident command.
+   * Target: WEB-003 only.
+   */
+  public async divertSession(dto: SocDivertSessionDTO): Promise<SocActionResponse> {
+    const responseId = (dto.response_id || '').trim();
+    const websiteId = (dto.website_id || '').trim();
+    const sessionId = (dto.session_id || '').trim();
+    const incidentId = (dto.incident_id || dto.source_incident_id || responseId).trim();
+    const userId = (dto.user_id || dto.external_user_id || '').trim();
+    const reason = dto.reason || 'Incident investigation diversion policy triggered';
+    const severity = dto.severity || 'HIGH';
+    const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
+
+    // 1. Validate required fields
+    if (!responseId || !websiteId || !sessionId) {
+      return {
+        success: false,
+        response_id: responseId || 'UNKNOWN',
+        status: 'FAILED',
+        message: 'Missing required fields: response_id, website_id, session_id',
+      };
+    }
+
+    // 2. Validate website ID strictly (WEB-003 only)
+    if (!this.isWebsiteIdValid(websiteId)) {
+      logger.warn(`[SOC-RESPONSE] Rejected diversion command: unauthorized website_id '${websiteId}'`);
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Website ID '${websiteId}' is not authorized for this ERP instance (expected WEB-003).`,
+      };
+    }
+
+    // 3. Idempotency check: if this responseId was already processed
+    const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
+    if (existingAudit && existingAudit.status === 'SUCCESS') {
+      logger.info(`[SOC-RESPONSE] Replay detected for response_id ${responseId}: returning idempotent success`);
+      return {
+        success: true,
+        action: 'DIVERT_SESSION',
+        status: 'APPLIED',
+        session_id: sessionId,
+        user_id: existingAudit.user_id || userId,
+        incident_id: incidentId,
+        applied_at: existingAudit.processed_at.toISOString(),
+        message: 'Session diversion already applied (idempotent)',
+      };
+    }
+
+    // 4. Resolve internal user_id if possible
+    let resolvedUserId: string | null = null;
+    if (userId) {
+      const user = (await userRepository.findById(userId)) || (await userRepository.findByEmailOrUsername(userId));
+      if (user) resolvedUserId = user.id;
+    }
+
+    // 5. Execute exact-session diversion
+    try {
+      const diversion = await diversionRepository.divertSession({
+        sessionId,
+        userId: resolvedUserId || undefined,
+        websiteId,
+        incidentId,
+        responseId,
+        reason,
+        severity,
+      });
+
+      // 6. Record audit
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'DIVERT_SESSION',
+        externalUserId: userId || sessionId,
+        userId: resolvedUserId || undefined,
+        reason,
+        severity,
+        status: 'SUCCESS',
+        requestTimestamp: issuedAt,
+      });
+
+      // 7. Emit Honeypot Telemetry
+      telemetryService.emit({
+        eventType: 'HONEYPOT_SESSION_STARTED',
+        result: 'ALLOWED',
+        userId: resolvedUserId || 'diverted-user',
+        userRole: 'STUDENT',
+        targetModule: 'honeypot',
+        resourceType: 'SESSION',
+        resourceId: sessionId,
+        detectionReason: `Session ${sessionId} diverted to honeypot portal upon SOC command ${responseId} (incident: ${incidentId}).`,
+        severity: 'HIGH',
+        isDemo: true,
+        metadata: {
+          website_id: websiteId,
+          sessionId,
+          incidentId,
+          responseId,
+          reason,
+          divertedAt: diversion.diverted_at.toISOString(),
+        },
+      });
+
+      logger.info(`[SOC-RESPONSE] Session ${sessionId} successfully diverted to honeypot (incident: ${incidentId})`);
+
+      return {
+        success: true,
+        action: 'DIVERT_SESSION',
+        status: 'APPLIED',
+        session_id: sessionId,
+        user_id: resolvedUserId || userId || 'unknown',
+        incident_id: incidentId,
+        applied_at: diversion.diverted_at.toISOString(),
+        message: 'Session diverted to honeypot portal successfully',
+      };
+    } catch (err: any) {
+      logger.error(`[SOC-RESPONSE] Error diverting session ${sessionId}:`, err);
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: err?.message || 'Database error during session diversion',
+      };
+    }
+  }
+
+  /**
+   * Securely releases an exact diverted session from the Honeypot Decoy Portal upon SOC analyst command.
+   * Target: WEB-003 only.
+   */
+  public async releaseSession(dto: SocReleaseSessionDTO): Promise<SocActionResponse> {
+    const responseId = (dto.response_id || '').trim();
+    const websiteId = (dto.website_id || '').trim();
+    const sessionId = (dto.session_id || '').trim();
+    const incidentId = (dto.incident_id || dto.source_incident_id || '').trim();
+    const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
+
+    // 1. Validate required fields
+    if (!responseId || !websiteId || !sessionId) {
+      return {
+        success: false,
+        response_id: responseId || 'UNKNOWN',
+        status: 'FAILED',
+        message: 'Missing required fields: response_id, website_id, session_id',
+      };
+    }
+
+    // 2. Validate website ID strictly (WEB-003 only)
+    if (!this.isWebsiteIdValid(websiteId)) {
+      logger.warn(`[SOC-RESPONSE] Rejected release command: unauthorized website_id '${websiteId}'`);
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Website ID '${websiteId}' is not authorized for this ERP instance (expected WEB-003).`,
+      };
+    }
+
+    // 3. Idempotency check
+    const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
+    if (existingAudit && existingAudit.status === 'SUCCESS') {
+      return {
+        success: true,
+        action: 'RELEASE_SESSION',
+        status: 'APPLIED',
+        session_id: sessionId,
+        released_at: existingAudit.processed_at.toISOString(),
+        message: 'Session release already applied (idempotent)',
+      };
+    }
+
+    // 4. Check if session is currently diverted
+    const isCurrentlyDiverted = await diversionRepository.isSessionDiverted(sessionId);
+    if (!isCurrentlyDiverted) {
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: `Session '${sessionId}' is not currently diverted.`,
+      };
+    }
+
+    // 5. Execute release
+    try {
+      const released = await diversionRepository.releaseSession({
+        sessionId,
+        responseId,
+        incidentId: incidentId || undefined,
+        websiteId,
+      });
+
+      // 6. Record audit
+      await socResponseRepository.recordAudit({
+        responseId,
+        websiteId,
+        action: 'RELEASE_SESSION',
+        externalUserId: released?.user_id || sessionId,
+        userId: released?.user_id || undefined,
+        reason: dto.reason || 'SOC Analyst released diverted session',
+        status: 'SUCCESS',
+        requestTimestamp: issuedAt,
+      });
+
+      // 7. Emit Honeypot Telemetry
+      telemetryService.emit({
+        eventType: 'HONEYPOT_SESSION_ENDED',
+        result: 'SUCCESS',
+        userId: released?.user_id || 'released-user',
+        userRole: 'STUDENT',
+        targetModule: 'honeypot',
+        resourceType: 'SESSION',
+        resourceId: sessionId,
+        detectionReason: `Session ${sessionId} released from honeypot portal by SOC analyst command ${responseId}.`,
+        severity: 'LOW',
+        isDemo: true,
+        metadata: {
+          website_id: websiteId,
+          sessionId,
+          responseId,
+          incidentId: incidentId || released?.incident_id,
+          releasedAt: new Date().toISOString(),
+        },
+      });
+
+      logger.info(`[SOC-RESPONSE] Session ${sessionId} successfully released from honeypot (responseId: ${responseId})`);
+
+      return {
+        success: true,
+        action: 'RELEASE_SESSION',
+        status: 'APPLIED',
+        session_id: sessionId,
+        released_at: new Date().toISOString(),
+        message: 'Session successfully released from honeypot portal',
+      };
+    } catch (err: any) {
+      logger.error(`[SOC-RESPONSE] Error releasing session ${sessionId}:`, err);
+      return {
+        success: false,
+        response_id: responseId,
+        status: 'FAILED',
+        message: err?.message || 'Database error during session release',
+      };
     }
   }
 }

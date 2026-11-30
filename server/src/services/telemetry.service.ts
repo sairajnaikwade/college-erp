@@ -188,6 +188,12 @@ class TelemetryService {
         'CONFIDENTIAL_DOCUMENT_ACCESS',
         'SUSPICIOUS_BULK_DOWNLOAD',
         'UNAUTHORIZED_DOCUMENT_ACCESS',
+        'HONEYPOT_SESSION_STARTED',
+        'HONEYPOT_PAGE_VIEW',
+        'HONEYPOT_RESOURCE_ACCESS',
+        'HONEYPOT_DOWNLOAD_ATTEMPT',
+        'HONEYPOT_ACTION',
+        'HONEYPOT_SESSION_ENDED',
       ].includes(event.event_type)
     ) {
       socCopilotService.sendSecurityEvent(event).catch((err) => {

@@ -49,6 +49,52 @@ export class SocResponseController {
       next(error);
     }
   }
+
+  /**
+   * POST /api/soc/response/divert-session
+   * Diverts an exact session to the Honeypot Decoy Portal upon SOC command.
+   */
+  public async divertSession(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const result = await socResponseService.divertSession(req.body);
+      if (result.success) {
+        res.status(200).json(result);
+      } else {
+        const statusCode = result.message.includes('Website ID')
+          ? 403
+          : result.message.includes('Missing required')
+          ? 400
+          : 500;
+        res.status(statusCode).json(result);
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/soc/response/release-session
+   * Releases an exact diverted session back to standard ERP upon SOC analyst command.
+   */
+  public async releaseSession(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const result = await socResponseService.releaseSession(req.body);
+      if (result.success) {
+        res.status(200).json(result);
+      } else {
+        const statusCode = result.message.includes('Website ID')
+          ? 403
+          : result.message.includes('not currently diverted')
+          ? 404
+          : result.message.includes('Missing required')
+          ? 400
+          : 500;
+        res.status(statusCode).json(result);
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 export const socResponseController = new SocResponseController();

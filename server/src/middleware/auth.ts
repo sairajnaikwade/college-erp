@@ -3,6 +3,7 @@ import { ApiError } from '../utils/api-error';
 import { verifyToken } from '../utils/token';
 import { userRepository } from '../repositories/user.repository';
 import { ipBlocklistRepository } from '../repositories/ip-blocklist.repository';
+import { diversionRepository } from '../repositories/diversion.repository';
 import { telemetryService } from '../services/telemetry.service';
 import { extractClientIp } from '../utils/client-ip';
 import { env } from '../config/environment';
@@ -95,6 +96,34 @@ export async function authenticate(
       sessionId: payload.sessionId,
     };
     req.sessionId = payload.sessionId;
+
+    // ─── Exact-Session Honeypot Diversion Enforcement ─────────
+    if (payload.sessionId) {
+      const isDiverted = await diversionRepository.isSessionDiverted(payload.sessionId);
+      if (isDiverted) {
+        req.isDiverted = true;
+        if (req.user) req.user.isDiverted = true;
+
+        const reqPath = req.originalUrl || req.url || '';
+        const isDecoyAllowed =
+          reqPath.startsWith('/api/decoy') ||
+          reqPath.startsWith('/decoy') ||
+          reqPath === '/api/auth/me' ||
+          reqPath === '/api/auth/logout';
+
+        if (!isDecoyAllowed) {
+          // Block access to real ERP APIs and signal frontend redirection
+          _res.status(403).json({
+            success: false,
+            diverted: true,
+            redirectTo: '/decoy/portal',
+            message: 'Access restricted: Session diverted to institutional honeypot portal.',
+            timestamp: new Date().toISOString(),
+          });
+          return;
+        }
+      }
+    }
 
     next();
   } catch (error) {

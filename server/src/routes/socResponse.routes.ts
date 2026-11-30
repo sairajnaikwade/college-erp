@@ -16,4 +16,20 @@ router.post('/unblock-user', (req, res, next) =>
   socResponseController.unblockUser(req, res, next)
 );
 
+// Honeypot exact-session diversion
+router.post('/divert-session', (req, res, next) =>
+  socResponseController.divertSession(req, res, next)
+);
+router.post('/divert', (req, res, next) =>
+  socResponseController.divertSession(req, res, next)
+);
+
+// Honeypot analyst session release
+router.post('/release-session', (req, res, next) =>
+  socResponseController.releaseSession(req, res, next)
+);
+router.post('/release', (req, res, next) =>
+  socResponseController.releaseSession(req, res, next)
+);
+
 export default router;
