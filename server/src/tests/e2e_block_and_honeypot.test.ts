@@ -21,6 +21,7 @@ interface SocActionResponseBody {
   session_id?: string;
   user_id?: string;
   incident_id?: string;
+  sessions_revoked?: number;
   message?: string;
 }
 
@@ -99,16 +100,35 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
     // --------------------------------------------------------------------------
     console.log('--- PART 1: ADMIN BLOCK ACCOUNT END-TO-END ---');
 
-    // 1. Resolve demo student user
+    // 1. Resolve demo student user and demo staff user (for cross-role isolation verification)
     const targetStudent = await userRepository.findByEmailOrUsername('student1@college.edu');
     assert.ok(targetStudent, 'student1@college.edu must exist in database');
 
-    // Ensure user starts ACTIVE
+    const targetStaff = await userRepository.findByEmailOrUsername('staff1@college.edu');
+    assert.ok(targetStaff, 'staff1@college.edu must exist in database');
+
+    // Ensure both users start ACTIVE
     const pool = getPool();
     await pool.query(
-      `UPDATE users SET account_status = 'ACTIVE', updated_at = NOW() WHERE id = $1`,
-      [targetStudent.id]
+      `UPDATE users SET account_status = 'ACTIVE', updated_at = NOW() WHERE id = ANY($1::uuid[])`,
+      [[targetStudent.id, targetStaff.id]]
     );
+
+    // Create active session for staff1 to confirm cross-role blocking targets actor (student1), not target (staff1)
+    const staffSession = await sessionRepository.createSession({
+      userId: targetStaff.id,
+      tokenHash: hashToken(generateSessionSecret()),
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) StaffPortal/1.0',
+      ipAddress: '198.51.100.30',
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+    const staffToken = generateToken({
+      userId: targetStaff.id,
+      username: targetStaff.username,
+      email: targetStaff.email,
+      role: targetStaff.role,
+      sessionId: staffSession.id,
+    });
 
     // 2. Create Two Distinct Active Sessions for student1 (e.g. Mobile and Desktop)
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -157,7 +177,16 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
       headers: { Authorization: `Bearer ${tokenSession2}` },
     });
     assert.strictEqual(check2.status, 200, 'Session 2 must initially access /api/notices');
-    console.log('  [PASS] Two active concurrent sessions established and verified on real APIs');
+
+    // Cross-role access attempt: Student1 attempts to access Staff1's resource (/api/staff)
+    const crossRoleAttempt = await fetch(`${baseUrl}/api/staff`, {
+      headers: { Authorization: `Bearer ${tokenSession1}` },
+    });
+    assert.ok(
+      crossRoleAttempt.status === 200 || crossRoleAttempt.status === 403,
+      `Cross-role access attempt handled (got ${crossRoleAttempt.status})`
+    );
+    console.log('  [PASS] Two active concurrent sessions established and cross-role access attempt recorded');
 
     // 4. Admin Block Account via SOC CoPilot signed command
     const blockTimestamp = Math.floor(Date.now() / 1000).toString();
@@ -187,25 +216,68 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
     const blockData = await blockRes.json();
     assertIsSocActionResponse(blockData);
     assert.strictEqual(blockData.status, 'APPLIED');
-    console.log('  [PASS] Admin Block command dispatched and applied in ERP database');
+    assert.strictEqual(blockData.response_id, blockResponseId, 'Block response must echo response_id');
+    assert.ok(
+      typeof blockData.sessions_revoked === 'number' && blockData.sessions_revoked >= 2,
+      `Block response must confirm >= 2 sessions revoked (got ${blockData.sessions_revoked})`
+    );
 
-    // 5. Verify Both Sessions are Immediately Revoked across all devices
+    // Idempotent retry with same response_id must return 200 APPLIED
+    const blockReplayRes = await fetch(`${baseUrl}/api/soc/response/block-user`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': blockTimestamp,
+        'X-SOC-Signature': blockSig,
+      },
+      body: blockBody,
+    });
+    assert.strictEqual(blockReplayRes.status, 200, 'Idempotent block retry must return 200');
+    console.log('  [PASS] Admin Block command dispatched, applied, and idempotency verified');
+
+    // 5. Verify Both Sessions are Immediately Revoked across all devices + /auth/me rejected + Staff1 unaffected
     const postBlock1 = await fetch(`${baseUrl}/api/notices`, {
       headers: { Authorization: `Bearer ${tokenSession1}` },
     });
+    assert.strictEqual(
+      postBlock1.status,
+      403,
+      `Session 1 must be rejected post-block with 403 ACCOUNT_BLOCKED (got ${postBlock1.status})`
+    );
+    const postBlock1Body = await postBlock1.json() as { message?: string };
     assert.ok(
-      postBlock1.status === 401 || postBlock1.status === 403,
-      `Session 1 must be rejected post-block (got ${postBlock1.status})`
+      postBlock1Body.message?.includes('ACCOUNT_BLOCKED'),
+      'Blocked protected API response must include ACCOUNT_BLOCKED'
     );
 
     const postBlock2 = await fetch(`${baseUrl}/api/notices`, {
       headers: { Authorization: `Bearer ${tokenSession2}` },
     });
-    assert.ok(
-      postBlock2.status === 401 || postBlock2.status === 403,
-      `Session 2 must be rejected post-block (got ${postBlock2.status})`
+    assert.strictEqual(
+      postBlock2.status,
+      403,
+      `Session 2 must be rejected post-block with 403 ACCOUNT_BLOCKED (got ${postBlock2.status})`
     );
-    console.log('  [PASS] All-device session revocation verified: both sessions rejected');
+
+    const postBlockRefresh = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${tokenSession1}` },
+    });
+    assert.strictEqual(
+      postBlockRefresh.status,
+      403,
+      `Session refresh (/api/auth/me) must be rejected post-block (got ${postBlockRefresh.status})`
+    );
+
+    // Cross-role isolation: Staff1 (target resource owner) must remain ACTIVE and unaffected
+    const staffPostStudentBlock = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${staffToken}` },
+    });
+    assert.strictEqual(
+      staffPostStudentBlock.status,
+      200,
+      'Target resource owner Staff1 must remain completely unaffected when Student1 is blocked'
+    );
+    console.log('  [PASS] All-device revocation, /auth/me rejection, and cross-role isolation (Staff1 unaffected) verified');
 
     // 6. Verify Correct-Password Login Attempt is Rejected with ACCOUNT_BLOCKED
     let loginRejected = false;
@@ -227,6 +299,23 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
       );
     }
     assert.ok(loginRejected, 'Login with correct password MUST be rejected when account is blocked');
+
+    // Also verify HTTP POST /api/auth/login rejects blocked account with 403 ACCOUNT_BLOCKED
+    const blockedHttpLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier: targetStudent.email,
+        password: 'Student1@123',
+        role: 'STUDENT',
+      }),
+    });
+    assert.strictEqual(blockedHttpLoginRes.status, 403, 'HTTP /api/auth/login must return 403 when blocked');
+    const blockedHttpLoginBody = (await blockedHttpLoginRes.json()) as { message?: string };
+    assert.ok(
+      blockedHttpLoginBody.message?.includes('ACCOUNT_BLOCKED'),
+      'HTTP /api/auth/login rejection must include ACCOUNT_BLOCKED'
+    );
     console.log('  [PASS] Login with correct password strictly rejected with HTTP 403 ACCOUNT_BLOCKED');
 
     // 7. Verify Database Persistence Across Restart Simulation
@@ -263,7 +352,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
     assert.strictEqual(unblockRes.status, 200, 'Unblock user command must succeed');
     console.log('  [PASS] Admin Unblock command executed successfully');
 
-    // 9. Verify Old Revoked Tokens Do NOT Regain Access
+    // 9. Verify Old Revoked Tokens Do NOT Regain Access (neither protected APIs nor /auth/me)
     const postUnblockOld1 = await fetch(`${baseUrl}/api/notices`, {
       headers: { Authorization: `Bearer ${tokenSession1}` },
     });
@@ -272,19 +361,33 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
       401,
       'Old revoked session tokens must NOT regain access post-unblock'
     );
+    const postUnblockOldRefresh = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${tokenSession1}` },
+    });
+    assert.strictEqual(
+      postUnblockOldRefresh.status,
+      401,
+      'Old revoked session tokens must NOT refresh /api/auth/me post-unblock'
+    );
     console.log('  [PASS] Security invariant confirmed: Unblock does NOT restore previously revoked tokens');
 
-    // 10. Verify Fresh Login Succeeds Post-Unblock
-    const freshLoginResult = await authService.login({
-      identifier: targetStudent.email,
-      password: 'Student1@123',
-      role: 'STUDENT',
-      req: { ip: '127.0.0.1', headers: {} } as any,
+    // 10. Verify Fresh Login Succeeds Post-Unblock (via HTTP /api/auth/login)
+    const freshHttpLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier: targetStudent.email,
+        password: 'Student1@123',
+        role: 'STUDENT',
+      }),
     });
-    assert.ok(freshLoginResult.token, 'Fresh login must return new JWT token');
+    assert.strictEqual(freshHttpLoginRes.status, 200, 'Fresh HTTP /api/auth/login must succeed post-unblock');
+    const freshHttpLoginBody = (await freshHttpLoginRes.json()) as { data?: { token?: string } };
+    const freshToken = freshHttpLoginBody.data?.token;
+    assert.ok(freshToken, 'Fresh HTTP login must return new JWT token');
 
     const freshAccess = await fetch(`${baseUrl}/api/notices`, {
-      headers: { Authorization: `Bearer ${freshLoginResult.token}` },
+      headers: { Authorization: `Bearer ${freshToken}` },
     });
     assert.strictEqual(freshAccess.status, 200, 'Fresh token must access protected ERP APIs');
     console.log('  [PASS] Fresh login allowed post-unblock and successfully accessed protected APIs\n');

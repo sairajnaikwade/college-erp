@@ -63,14 +63,6 @@ export async function authenticate(
       throw ApiError.unauthorized('User associated with this token no longer exists.');
     }
 
-    // Verify session has not been revoked in active sessions registry
-    if (payload.sessionId) {
-      const sessionRow = await sessionRepository.findSessionById(payload.sessionId);
-      if (sessionRow && (sessionRow.revoked_at || (sessionRow.expires_at && new Date(sessionRow.expires_at) < new Date()))) {
-        throw ApiError.unauthorized('Session has been revoked or expired. Please log in again.');
-      }
-    }
-
     if (user.account_status !== 'ACTIVE') {
       telemetryService.emit({
         eventType: 'UNAUTHORIZED_ACCESS_ATTEMPT',
@@ -91,6 +83,14 @@ export async function authenticate(
           ? 'ACCOUNT_BLOCKED: Access to this account has been restricted by the security monitoring system. Please contact an administrator.'
           : `ACCOUNT_BLOCKED: Account is ${user.account_status.toLowerCase()}. Access denied.`
       );
+    }
+
+    // Verify session has not been revoked in active sessions registry
+    if (payload.sessionId) {
+      const sessionRow = await sessionRepository.findSessionById(payload.sessionId);
+      if (sessionRow && (sessionRow.revoked_at || (sessionRow.expires_at && new Date(sessionRow.expires_at) < new Date()))) {
+        throw ApiError.unauthorized('Session has been revoked or expired. Please log in again.');
+      }
     }
 
     req.user = {
