@@ -80,6 +80,7 @@ export interface SocActionSuccessResponse {
   session_id?: string;
   user_id?: string;
   incident_id?: string;
+  sessions_revoked?: number;
   applied_at?: string;
   released_at?: string;
   message: string;
@@ -272,8 +273,9 @@ export class SocResponseService {
       };
     }
 
-    // 6. If already SOC_BLOCKED, return idempotent success
+    // 6. If already SOC_BLOCKED, ensure all active sessions are revoked and return idempotent success
     if (user.account_status === 'SOC_BLOCKED') {
+      await sessionRepository.revokeAllUserSessions(user.id);
       await socResponseRepository.recordAudit({
         responseId,
         websiteId,
@@ -288,11 +290,12 @@ export class SocResponseService {
 
       return {
         success: true,
+        response_id: responseId,
         action: 'BLOCK_USER',
         status: 'APPLIED',
         external_user_id: externalUserId,
         applied_at: new Date().toISOString(),
-        message: 'User account successfully suspended',
+        message: 'User account successfully suspended and active sessions revoked',
       };
     }
 
@@ -310,10 +313,11 @@ export class SocResponseService {
       );
 
       // Revoke all active sessions
-      await client.query(
+      const revokeRes = await client.query(
         `UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL;`,
         [user.id]
       );
+      const sessionsRevoked = revokeRes.rowCount ?? 0;
 
       // Insert account block record
       await client.query(
@@ -387,11 +391,13 @@ export class SocResponseService {
 
       return {
         success: true,
+        response_id: responseId,
         action: 'BLOCK_USER',
         status: 'APPLIED',
         external_user_id: externalUserId,
+        sessions_revoked: sessionsRevoked,
         applied_at: new Date().toISOString(),
-        message: 'User account successfully suspended',
+        message: 'User account successfully suspended and active sessions revoked',
       };
     } catch (err: any) {
       await client.query('ROLLBACK');

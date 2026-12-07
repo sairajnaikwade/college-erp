@@ -144,9 +144,14 @@ apiClient.interceptors.response.use(
 
       if (status === 401) {
         // Clear session credentials on expired or invalid session
-        sessionStorage.removeItem('erp_token');
-        sessionStorage.removeItem('erp_user');
-        sessionStorage.removeItem('erp_session_diverted');
+        try {
+          sessionStorage.removeItem('erp_token');
+          sessionStorage.removeItem('erp_user');
+          sessionStorage.removeItem('erp_session_diverted');
+        } catch (_e) {}
+        if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+          window.location.replace('/login?session=expired');
+        }
       }
 
       if (status === 429) {
