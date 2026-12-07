@@ -170,8 +170,12 @@ async function runHoneypotVerification(): Promise<void> {
     assert.strictEqual(divertJson.session_id, testSessionA);
     console.log('  [PASS] /api/soc/response/divert-honeypot succeeded with exact SOC contract payload');
 
-    // 3b. Verify telemetry was emitted
-    const startTelemetry = capturedTelemetry.find((t) => t.event_type === 'HONEYPOT_SESSION_STARTED');
+    // 3b. Verify telemetry was emitted (allow async DB persistence to remote Postgres before forwarding)
+    let startTelemetry = capturedTelemetry.find((t) => t.event_type === 'HONEYPOT_SESSION_STARTED');
+    for (let i = 0; i < 50 && !startTelemetry; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      startTelemetry = capturedTelemetry.find((t) => t.event_type === 'HONEYPOT_SESSION_STARTED');
+    }
     assert.ok(startTelemetry, 'HONEYPOT_SESSION_STARTED telemetry must be recorded');
     assert.strictEqual(startTelemetry.website_id, 'WEB-003');
     console.log('  [PASS] Emitted HONEYPOT_SESSION_STARTED telemetry for WEB-003');

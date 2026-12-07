@@ -3,10 +3,13 @@ import { env } from './config/environment';
 import { closePool } from './config/database';
 import { migrateUp } from './database/migrator';
 import { seedDemoData } from './database/seeds/demo_seed';
+import { telemetryService } from './services/telemetry.service';
 import { logger } from './utils';
 
 const PORT = env.port;
+const HONEYPOT_RETRY_INTERVAL_MS = 30 * 1000;
 let server: ReturnType<typeof app.listen>;
+let honeypotRetryInterval: ReturnType<typeof setInterval> | null = null;
 
 async function start() {
   try {
@@ -47,12 +50,29 @@ async function start() {
         'SOC_VULNERABLE_DEMO_MODE=true was ignored because safeguards are not met.'
       );
     }
+
+    // Start non-blocking honeypot telemetry retry immediately after HTTP startup, then every 30s
+    const runHoneypotRetry = () => {
+      telemetryService.retryPendingHoneypotEvents().catch((err) => {
+        logger.warn(
+          `[SOC] Scheduled honeypot telemetry retry failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+        );
+      });
+    };
+
+    runHoneypotRetry();
+    honeypotRetryInterval = setInterval(runHoneypotRetry, HONEYPOT_RETRY_INTERVAL_MS);
   });
 }
 
 // ─── Graceful Shutdown ───────────────────────────────────
 function shutdown(signal: string) {
   logger.info(`${signal} received. Starting graceful shutdown...`);
+
+  if (honeypotRetryInterval) {
+    clearInterval(honeypotRetryInterval);
+    honeypotRetryInterval = null;
+  }
 
   if (server) {
     server.close(async () => {

@@ -1,5 +1,8 @@
+import { PoolClient } from 'pg';
 import { getPool } from '../config/database';
 import { logger } from '../utils/logger';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface SessionDiversionRow {
   id: string;
@@ -41,16 +44,12 @@ export class DiversionRepository {
   }
 
   /**
-   * Fast check if a session ID is actively diverted.
+   * Authoritative check if a session ID is actively diverted.
+   * Always queries the indexed session_diversions table so multi-process or
+   * rolled-back states never serve stale in-memory cache entries.
    */
   public async isSessionDiverted(sessionId: string): Promise<boolean> {
     if (!sessionId) return false;
-    await this.ensureCache();
-    if (this.activeDivertedSessions.has(sessionId)) {
-      return true;
-    }
-
-    // Direct database fallback if not in cache (e.g. multi-process or cold start)
     try {
       const pool = getPool();
       const res = await pool.query<{ id: string }>(
@@ -61,10 +60,24 @@ export class DiversionRepository {
         this.activeDivertedSessions.add(sessionId);
         return true;
       }
+      this.activeDivertedSessions.delete(sessionId);
+      return false;
     } catch (err) {
       logger.error('[DIVERSION-REPO] Error checking diversion status:', err);
+      return this.activeDivertedSessions.has(sessionId);
     }
-    return false;
+  }
+
+  public invalidateCache(sessionId: string): void {
+    this.activeDivertedSessions.delete(sessionId);
+  }
+
+  public markCacheDiverted(sessionId: string): void {
+    this.activeDivertedSessions.add(sessionId);
+  }
+
+  public markCacheReleased(sessionId: string): void {
+    this.activeDivertedSessions.delete(sessionId);
   }
 
   /**
@@ -96,16 +109,19 @@ export class DiversionRepository {
   /**
    * Diverts a specific session to the honeypot portal.
    */
-  public async divertSession(params: {
-    sessionId: string;
-    userId?: string;
-    websiteId: string;
-    incidentId: string;
-    responseId: string;
-    reason?: string;
-    severity?: string;
-  }): Promise<SessionDiversionRow> {
-    const pool = getPool();
+  public async divertSession(
+    params: {
+      sessionId: string;
+      userId?: string;
+      websiteId: string;
+      incidentId: string;
+      responseId: string;
+      reason?: string;
+      severity?: string;
+    },
+    client?: PoolClient
+  ): Promise<SessionDiversionRow> {
+    const db = client || getPool();
     const { sessionId, userId, websiteId, incidentId, responseId, reason, severity } = params;
 
     const query = `
@@ -127,7 +143,7 @@ export class DiversionRepository {
       RETURNING *;
     `;
 
-    const res = await pool.query<SessionDiversionRow>(query, [
+    const res = await db.query<SessionDiversionRow>(query, [
       sessionId,
       userId || null,
       websiteId,
@@ -137,17 +153,17 @@ export class DiversionRepository {
       severity || 'HIGH',
     ]);
 
-    // Also update sessions table if session exists
-    try {
-      await pool.query(
+    // Update sessions table only when sessionId is a valid UUID (avoids aborting transaction on synthetic IDs)
+    if (UUID_REGEX.test(sessionId)) {
+      await db.query(
         `UPDATE sessions SET is_diverted = TRUE, diversion_incident_id = $1, diversion_response_id = $2 WHERE id = $3::uuid`,
         [incidentId, responseId, sessionId]
       );
-    } catch {
-      // sessionId might be string or not in sessions table; non-fatal
     }
 
-    this.activeDivertedSessions.add(sessionId);
+    if (!client) {
+      this.activeDivertedSessions.add(sessionId);
+    }
     logger.info(`[DIVERSION-REPO] Marked session ${sessionId} as DIVERTED (incident: ${incidentId})`);
     return res.rows[0];
   }
@@ -155,14 +171,17 @@ export class DiversionRepository {
   /**
    * Releases an exact diverted session back to standard ERP access.
    */
-  public async releaseSession(params: {
-    sessionId: string;
-    responseId: string;
-    incidentId?: string;
-    websiteId: string;
-  }): Promise<SessionDiversionRow | null> {
-    const pool = getPool();
-    const { sessionId, responseId, incidentId, websiteId } = params;
+  public async releaseSession(
+    params: {
+      sessionId: string;
+      responseId: string;
+      incidentId?: string;
+      websiteId: string;
+    },
+    client?: PoolClient
+  ): Promise<SessionDiversionRow | null> {
+    const db = client || getPool();
+    const { sessionId, responseId, websiteId } = params;
 
     const query = `
       UPDATE session_diversions
@@ -175,23 +194,22 @@ export class DiversionRepository {
       RETURNING *;
     `;
 
-    const res = await pool.query<SessionDiversionRow>(query, [
+    const res = await db.query<SessionDiversionRow>(query, [
       responseId,
       sessionId,
       websiteId,
     ]);
 
-    // Also update sessions table
-    try {
-      await pool.query(
+    if (UUID_REGEX.test(sessionId)) {
+      await db.query(
         `UPDATE sessions SET is_diverted = FALSE WHERE id = $1::uuid`,
         [sessionId]
       );
-    } catch {
-      // non-fatal
     }
 
-    this.activeDivertedSessions.delete(sessionId);
+    if (!client) {
+      this.activeDivertedSessions.delete(sessionId);
+    }
     logger.info(`[DIVERSION-REPO] Released session ${sessionId} from honeypot diversion (responseId: ${responseId})`);
     return res.rows[0] || null;
   }
