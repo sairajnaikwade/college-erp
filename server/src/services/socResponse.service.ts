@@ -784,30 +784,57 @@ export class SocResponseService {
       if (user) resolvedUserId = user.id;
     }
 
-    // 5. Execute exact-session diversion
-    try {
-      const diversion = await diversionRepository.divertSession({
-        sessionId,
-        userId: resolvedUserId || undefined,
-        websiteId,
-        incidentId,
-        responseId,
-        reason,
-        severity,
-      });
+    // 5. Execute exact-session diversion inside atomic transaction
+    const pool = getPool();
+    const client = await pool.connect();
 
-      // 6. Record audit
-      await socResponseRepository.recordAudit({
-        responseId,
-        websiteId,
-        action: action || 'DIVERT_SESSION',
-        externalUserId: userId || sessionId,
-        userId: resolvedUserId || undefined,
-        reason,
-        severity,
-        status: 'SUCCESS',
-        requestTimestamp: issuedAt,
-      });
+    try {
+      await client.query('BEGIN');
+
+      const diversion = await diversionRepository.divertSession(
+        {
+          sessionId,
+          userId: resolvedUserId || undefined,
+          websiteId,
+          incidentId,
+          responseId,
+          reason,
+          severity,
+        },
+        client
+      );
+
+      // 6. Record audit atomically in same transaction
+      await client.query(
+        `INSERT INTO soc_response_audit (
+          response_id,
+          website_id,
+          action,
+          external_user_id,
+          user_id,
+          reason,
+          severity,
+          status,
+          request_timestamp,
+          processed_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'SUCCESS', $8, NOW())
+        ON CONFLICT (response_id) DO UPDATE
+          SET status = 'SUCCESS', processed_at = NOW();`,
+        [
+          responseId,
+          websiteId,
+          action || 'DIVERT_SESSION',
+          userId || sessionId,
+          resolvedUserId || null,
+          reason,
+          severity,
+          issuedAt,
+        ]
+      );
+
+      await client.query('COMMIT');
+      diversionRepository.markCacheDiverted(sessionId);
 
       // 7. Emit Honeypot Telemetry
       telemetryService.emit({
@@ -845,6 +872,8 @@ export class SocResponseService {
         message: 'Session diverted to honeypot portal successfully',
       };
     } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
+      diversionRepository.invalidateCache(sessionId);
       logger.error(`[SOC-RESPONSE] Error diverting session ${sessionId}:`, err);
       return {
         success: false,
@@ -852,6 +881,8 @@ export class SocResponseService {
         status: 'FAILED',
         message: err?.message || 'Database error during session diversion',
       };
+    } finally {
+      client.release();
     }
   }
 
@@ -913,26 +944,52 @@ export class SocResponseService {
       };
     }
 
-    // 5. Execute release
-    try {
-      const released = await diversionRepository.releaseSession({
-        sessionId,
-        responseId,
-        incidentId: incidentId || undefined,
-        websiteId,
-      });
+    // 5. Execute release inside atomic transaction
+    const pool = getPool();
+    const client = await pool.connect();
 
-      // 6. Record audit
-      await socResponseRepository.recordAudit({
-        responseId,
-        websiteId,
-        action: action || 'RELEASE_SESSION',
-        externalUserId: released?.user_id || sessionId,
-        userId: released?.user_id || undefined,
-        reason: dto.reason || 'SOC Analyst released diverted session',
-        status: 'SUCCESS',
-        requestTimestamp: issuedAt,
-      });
+    try {
+      await client.query('BEGIN');
+
+      const released = await diversionRepository.releaseSession(
+        {
+          sessionId,
+          responseId,
+          incidentId: incidentId || undefined,
+          websiteId,
+        },
+        client
+      );
+
+      // 6. Record audit atomically in same transaction
+      await client.query(
+        `INSERT INTO soc_response_audit (
+          response_id,
+          website_id,
+          action,
+          external_user_id,
+          user_id,
+          reason,
+          status,
+          request_timestamp,
+          processed_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, 'SUCCESS', $7, NOW())
+        ON CONFLICT (response_id) DO UPDATE
+          SET status = 'SUCCESS', processed_at = NOW();`,
+        [
+          responseId,
+          websiteId,
+          action || 'RELEASE_SESSION',
+          released?.user_id || sessionId,
+          released?.user_id || null,
+          dto.reason || 'SOC Analyst released diverted session',
+          issuedAt,
+        ]
+      );
+
+      await client.query('COMMIT');
+      diversionRepository.markCacheReleased(sessionId);
 
       // 7. Emit Honeypot Telemetry
       telemetryService.emit({
@@ -967,6 +1024,7 @@ export class SocResponseService {
         message: 'Session successfully released from honeypot portal',
       };
     } catch (err: any) {
+      await client.query('ROLLBACK').catch(() => {});
       logger.error(`[SOC-RESPONSE] Error releasing session ${sessionId}:`, err);
       return {
         success: false,
@@ -974,6 +1032,8 @@ export class SocResponseService {
         status: 'FAILED',
         message: err?.message || 'Database error during session release',
       };
+    } finally {
+      client.release();
     }
   }
 }

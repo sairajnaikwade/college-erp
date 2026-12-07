@@ -14,6 +14,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import api from '../services/api';
+import { useAuth } from '../hooks/useAuth';
 
 type DecoyTab = 'students' | 'attendance' | 'marks' | 'fees' | 'documents' | 'reports';
 
@@ -77,6 +78,7 @@ interface SyntheticDocument {
 }
 
 export const DecoyPortalPage: React.FC = () => {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<DecoyTab>('students');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -167,9 +169,10 @@ export const DecoyPortalPage: React.FC = () => {
         if (res.data && res.data.diverted === false) {
           sessionStorage.removeItem('erp_session_diverted');
           showToast('Session released by Security Operations. Redirecting to live portal...');
+          const targetRole = (user?.role || 'student').toLowerCase();
           setTimeout(() => {
-            window.location.href = '/dashboard';
-          }, 2000);
+            window.location.replace(`/${targetRole}/dashboard`);
+          }, 1500);
         }
       } catch {
         // Ignore network glitch
@@ -177,7 +180,7 @@ export const DecoyPortalPage: React.FC = () => {
     }, 12000);
 
     return () => clearInterval(checkReleaseInterval);
-  }, []);
+  }, [user?.role]);
 
   // Handlers for simulated modifications
   const handleToggleAttendance = async (item: SyntheticAttendance, newStatus: 'PRESENT' | 'ABSENT' | 'LATE') => {

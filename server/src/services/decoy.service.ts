@@ -62,8 +62,31 @@ export interface SyntheticDocument {
 }
 
 export class DecoyService {
-  // Purely synthetic, in-memory mutable decoy state per process
-  private syntheticStudents: SyntheticStudent[] = [
+  private sessionStates: Map<
+    string,
+    {
+      attendance: SyntheticAttendanceRecord[];
+      marks: SyntheticMarkRecord[];
+      fees: SyntheticFeeRecord[];
+    }
+  > = new Map();
+
+  private getSessionState(req?: AuthenticatedRequest) {
+    const key = req?.sessionId || req?.user?.sessionId || 'default-session';
+    let state = this.sessionStates.get(key);
+    if (!state) {
+      state = {
+        attendance: this.syntheticAttendance.map((a) => ({ ...a })),
+        marks: this.syntheticMarks.map((m) => ({ ...m })),
+        fees: this.syntheticFees.map((f) => ({ ...f })),
+      };
+      this.sessionStates.set(key, state);
+    }
+    return state;
+  }
+
+  // Purely synthetic, immutable template decoy data
+  private readonly syntheticStudents: SyntheticStudent[] = [
     {
       id: 'SYN-STU-001',
       name: 'Aarav Sharma',
@@ -348,7 +371,7 @@ export class DecoyService {
 
   public getAttendance(req: AuthenticatedRequest): SyntheticAttendanceRecord[] {
     this.emitDecoyTelemetry(req, 'HONEYPOT_RESOURCE_ACCESS', 'VIEW_ATTENDANCE_REGISTER', 'attendance');
-    return this.syntheticAttendance;
+    return this.getSessionState(req).attendance;
   }
 
   public updateAttendance(
@@ -356,7 +379,8 @@ export class DecoyService {
     status: 'PRESENT' | 'ABSENT' | 'LATE',
     req: AuthenticatedRequest
   ): SyntheticAttendanceRecord | null {
-    const rec = this.syntheticAttendance.find((a) => a.id === id);
+    const state = this.getSessionState(req);
+    const rec = state.attendance.find((a) => a.id === id);
     if (!rec) return null;
     const oldStatus = rec.status;
     rec.status = status;
@@ -373,7 +397,7 @@ export class DecoyService {
 
   public getMarks(req: AuthenticatedRequest): SyntheticMarkRecord[] {
     this.emitDecoyTelemetry(req, 'HONEYPOT_RESOURCE_ACCESS', 'VIEW_MARKS_LEDGER', 'marks_examination');
-    return this.syntheticMarks;
+    return this.getSessionState(req).marks;
   }
 
   public updateMarks(
@@ -381,7 +405,8 @@ export class DecoyService {
     obtainedMarks: number,
     req: AuthenticatedRequest
   ): SyntheticMarkRecord | null {
-    const mark = this.syntheticMarks.find((m) => m.id === id);
+    const state = this.getSessionState(req);
+    const mark = state.marks.find((m) => m.id === id);
     if (!mark) return null;
     const oldMarks = mark.obtainedMarks;
     mark.obtainedMarks = obtainedMarks;
@@ -398,7 +423,7 @@ export class DecoyService {
 
   public getFees(req: AuthenticatedRequest): SyntheticFeeRecord[] {
     this.emitDecoyTelemetry(req, 'HONEYPOT_RESOURCE_ACCESS', 'VIEW_FEE_LEDGER', 'fee_management');
-    return this.syntheticFees;
+    return this.getSessionState(req).fees;
   }
 
   public updateFeeStatus(
@@ -407,7 +432,8 @@ export class DecoyService {
     paidAmount?: number,
     req?: AuthenticatedRequest
   ): SyntheticFeeRecord | null {
-    const fee = this.syntheticFees.find((f) => f.id === id);
+    const state = this.getSessionState(req);
+    const fee = state.fees.find((f) => f.id === id);
     if (!fee) return null;
 
     const oldStatus = fee.paymentStatus;

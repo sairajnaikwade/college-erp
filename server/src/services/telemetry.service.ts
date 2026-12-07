@@ -10,6 +10,17 @@ import {
 } from '../types/security-events';
 import { socCopilotService } from './socCopilot.service';
 import { extractClientIp } from '../utils/client-ip';
+import { honeypotEventRepository } from '../repositories/honeypot-event.repository';
+import { env } from '../config/environment';
+
+const HONEYPOT_EVENT_TYPES = new Set<string>([
+  'HONEYPOT_SESSION_STARTED',
+  'HONEYPOT_PAGE_VIEW',
+  'HONEYPOT_RESOURCE_ACCESS',
+  'HONEYPOT_DOWNLOAD_ATTEMPT',
+  'HONEYPOT_ACTION',
+  'HONEYPOT_SESSION_ENDED',
+]);
 
 export interface EmitEventParams {
   eventType: SecurityEventType;
@@ -62,6 +73,7 @@ export interface EmitEventParams {
  * Telemetry Service — captures and structures security events for SOC CoPilot consumption.
  */
 class TelemetryService {
+  private isRetryingHoneypotEvents = false;
   /**
    * Dispatches and logs a structured security event.
    */
@@ -166,7 +178,13 @@ class TelemetryService {
     }
 
     // Forward to SOC CoPilot (non-blocking, fail-safe async dispatch)
-    if (
+    if (HONEYPOT_EVENT_TYPES.has(event.event_type)) {
+      this.persistAndForwardHoneypotEvent(event).catch((err) => {
+        logger.warn(
+          `[SOC] Honeypot persistence/forwarding error for ${event.event_type}: ${err instanceof Error ? err.message : 'Unknown'}`
+        );
+      });
+    } else if (
       [
         'LOGIN_SUCCESS',
         'LOGIN_FAILURE',
@@ -193,12 +211,6 @@ class TelemetryService {
         'CONFIDENTIAL_DOCUMENT_ACCESS',
         'SUSPICIOUS_BULK_DOWNLOAD',
         'UNAUTHORIZED_DOCUMENT_ACCESS',
-        'HONEYPOT_SESSION_STARTED',
-        'HONEYPOT_PAGE_VIEW',
-        'HONEYPOT_RESOURCE_ACCESS',
-        'HONEYPOT_DOWNLOAD_ATTEMPT',
-        'HONEYPOT_ACTION',
-        'HONEYPOT_SESSION_ENDED',
       ].includes(event.event_type)
     ) {
       socCopilotService.sendSecurityEvent(event).catch((err) => {
@@ -209,6 +221,94 @@ class TelemetryService {
     }
 
     return event;
+  }
+
+  /**
+   * Persists a honeypot event to PostgreSQL before attempting SOC forwarding,
+   * and updates forwarding state only upon confirmed delivery.
+   */
+  public async persistAndForwardHoneypotEvent(event: SecurityEvent): Promise<boolean> {
+    const meta = (event.metadata || {}) as Record<string, unknown>;
+    const sessionId = String(
+      meta.sessionId || meta.session_id || (event.resource_type === 'SESSION' ? event.resource_id : '') || 'unknown-session'
+    );
+    const incidentId = meta.incidentId ? String(meta.incidentId) : null;
+    const websiteId = String(meta.website_id || env.socCopilotWebsiteId || 'WEB-003');
+
+    await honeypotEventRepository.createEvent({
+      eventId: event.event_id,
+      sessionId,
+      userId: event.user_id,
+      incidentId,
+      websiteId,
+      eventType: event.event_type,
+      targetModule: event.target_module || null,
+      action: event.action || (meta.action ? String(meta.action) : null),
+      resourceId: event.resource_id || null,
+      payload: event,
+    });
+
+    try {
+      const delivery = await socCopilotService.sendSecurityEvent(event);
+      if (delivery.success) {
+        await honeypotEventRepository.markForwarded(event.event_id);
+        return true;
+      }
+      await honeypotEventRepository.recordForwardFailure(
+        event.event_id,
+        delivery.error || `HTTP ${delivery.status || 'unknown'}`
+      );
+      return false;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unknown forwarding error';
+      await honeypotEventRepository.recordForwardFailure(event.event_id, msg);
+      return false;
+    }
+  }
+
+  /**
+   * Retries unforwarded honeypot events using their persisted stable event_id
+   * so SOC CoPilot deduplicates without duplicate ingestion.
+   * Uses an in-process in-flight guard so overlapping executions cannot process
+   * the same pending events concurrently.
+   */
+  public async retryPendingHoneypotEvents(
+    limit = 25
+  ): Promise<{ attempted: number; forwarded: number; failed: number; skipped?: boolean }> {
+    if (this.isRetryingHoneypotEvents) {
+      return { attempted: 0, forwarded: 0, failed: 0, skipped: true };
+    }
+
+    this.isRetryingHoneypotEvents = true;
+    try {
+      const pending = await honeypotEventRepository.findPendingEvents(limit);
+      let forwarded = 0;
+      let failed = 0;
+
+      for (const row of pending) {
+        try {
+          const delivery = await socCopilotService.sendSecurityEvent(row.payload);
+          if (delivery.success) {
+            await honeypotEventRepository.markForwarded(row.event_id);
+            forwarded++;
+          } else {
+            await honeypotEventRepository.recordForwardFailure(
+              row.event_id,
+              delivery.error || `HTTP ${delivery.status || 'unknown'}`
+            );
+            failed++;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Retry forwarding error';
+          await honeypotEventRepository.recordForwardFailure(row.event_id, msg);
+          failed++;
+        }
+      }
+
+      return { attempted: pending.length, forwarded, failed };
+    } finally {
+      this.isRetryingHoneypotEvents = false;
+    }
   }
 }
 
