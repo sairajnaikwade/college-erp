@@ -209,6 +209,7 @@ export interface SecurityEvent {
   event_id: string;
   source?: string;
   user_id: string;
+  session_id?: string;
   role: UserRole;
   event_type: SecurityEventType;
   target_module?: string;
@@ -231,6 +232,9 @@ export interface SecurityEvent {
     user_id: string;
     email: string;
     role: string;
+    session_id?: string;
+    sessionId?: string;
+    [key: string]: unknown;
   };
   target?: {
     user_id?: string;

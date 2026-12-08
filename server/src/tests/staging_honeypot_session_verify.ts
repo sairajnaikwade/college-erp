@@ -95,6 +95,7 @@ async function runStagingHoneypotVerification(): Promise<void> {
         incident_id: `INC-STG-VERIFY-${Date.now()}`,
         reason: 'Staging exact-session honeypot verification',
         severity: 'HIGH',
+        expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
       },
       responseSecret
     );
@@ -114,6 +115,7 @@ async function runStagingHoneypotVerification(): Promise<void> {
         action: 'RELEASE_HONEYPOT',
         session_id: normalSessionId,
         reason: 'Staging verification complete — restoring session',
+        expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
       },
       responseSecret
     );
@@ -146,6 +148,7 @@ async function runStagingHoneypotVerification(): Promise<void> {
       incident_id: `INC-STG-VERIFY-${Date.now()}`,
       reason: 'Staging two-session isolation test',
       severity: 'HIGH',
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
     },
     responseSecret
   );
@@ -179,6 +182,7 @@ async function runStagingHoneypotVerification(): Promise<void> {
         action: 'RELEASE_HONEYPOT',
         session_id: s1.sessionId,
         reason: 'Staging verification cleanup',
+        expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
       },
       responseSecret
     );

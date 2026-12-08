@@ -10,6 +10,7 @@ import { diversionRepository } from '../repositories/diversion.repository';
 import { generateToken } from '../utils/token';
 import { userRepository } from '../repositories/user.repository';
 import { SocEventPayload } from '../services/socCopilot.service';
+import { telemetryService } from '../services/telemetry.service';
 
 function createHmacSignature(rawBody: string, timestamp: string, secret: string): string {
   const canonicalMessage = `${timestamp}.${rawBody}`;
@@ -54,13 +55,18 @@ async function runHoneypotVerification(): Promise<void> {
     console.log('Test 1: Verify Strict HMAC Authentication on /api/soc/response/divert-honeypot');
 
     const testTimestamp = Math.floor(Date.now() / 1000).toString();
+    const validExpiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
     const testSessionA = `sess-attacker-${Date.now()}`;
     const testSessionB = `sess-innocent-${Date.now()}`;
     const testResponseIdA = `resp-div-${Date.now()}`;
+    const testNonceA = `nonce-div-${Date.now()}`;
+    const testIdempKeyA = `idemp-div-${Date.now()}`;
     const testIncidentIdA = 'INC-2026-HONEYPOT-CONTRACT-01';
 
     const validDivertBody = JSON.stringify({
       response_id: testResponseIdA,
+      nonce: testNonceA,
+      idempotency_key: testIdempKeyA,
       action: 'DIVERT_HONEYPOT',
       website_id: 'WEB-003',
       session_id: testSessionA,
@@ -68,6 +74,7 @@ async function runHoneypotVerification(): Promise<void> {
       incident_id: testIncidentIdA,
       reason: 'Repeated unauthorized access detection',
       severity: 'HIGH',
+      expires_at: validExpiresAt,
     });
 
     // 1a. Missing HMAC headers -> 401
@@ -268,11 +275,14 @@ async function runHoneypotVerification(): Promise<void> {
     const testReleaseResponseId = `resp-rel-${Date.now()}`;
     const validReleaseBody = JSON.stringify({
       response_id: testReleaseResponseId,
+      nonce: `nonce-rel-${Date.now()}`,
+      idempotency_key: `idemp-rel-${Date.now()}`,
       action: 'RELEASE_HONEYPOT',
       website_id: 'WEB-003',
       session_id: testSessionA,
       incident_id: testIncidentIdA,
       reason: 'SOC Analyst finished forensics investigation',
+      expires_at: validExpiresAt,
     });
     const releaseSig = createHmacSignature(validReleaseBody, testTimestamp, responseSecret);
     const releaseRes = await fetch(`${baseUrl}/api/soc/response/release-honeypot`, {
@@ -317,6 +327,7 @@ async function runHoneypotVerification(): Promise<void> {
       response_id: `resp-alias-div-${Date.now()}`,
       website_id: 'WEB-003',
       session_id: aliasSession,
+      expires_at: validExpiresAt,
     });
     const aliasDivertSig = createHmacSignature(aliasDivertBody, testTimestamp, responseSecret);
     const aliasDivertRes = await fetch(`${baseUrl}/api/soc/response/divert-session`, {
@@ -336,6 +347,7 @@ async function runHoneypotVerification(): Promise<void> {
       response_id: `resp-alias-rel-${Date.now()}`,
       website_id: 'WEB-003',
       session_id: aliasSession,
+      expires_at: validExpiresAt,
     });
     const aliasReleaseSig = createHmacSignature(aliasReleaseBody, testTimestamp, responseSecret);
     const aliasReleaseRes = await fetch(`${baseUrl}/api/soc/response/release-session`, {
@@ -351,8 +363,210 @@ async function runHoneypotVerification(): Promise<void> {
     assert.strictEqual(await diversionRepository.isSessionDiverted(aliasSession), false);
     console.log('  [PASS] Alias /api/soc/response/release-session functional');
 
+    // ──────────────────────────────────────────────────────────────────────────
+    // 9. Command Expiry, Replay Protection (nonce/idempotency_key), & Concurrency
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 9: Command Expiry, Replay Conflicts, & Concurrent Duplicates');
+
+    // 9a. Expired diversion command rejected
+    const expiredDivertBody = JSON.stringify({
+      response_id: `resp-exp-div-${Date.now()}`,
+      website_id: 'WEB-003',
+      session_id: `sess-exp-${Date.now()}`,
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const expDivRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': createHmacSignature(expiredDivertBody, testTimestamp, responseSecret),
+      },
+      body: expiredDivertBody,
+    });
+    assert.strictEqual(expDivRes.status, 400, 'Expired diversion command must return 400');
+    console.log('  [PASS] Expired diversion command rejected');
+
+    // 9b. Expired release command rejected
+    const expiredReleaseBody = JSON.stringify({
+      response_id: `resp-exp-rel-${Date.now()}`,
+      website_id: 'WEB-003',
+      session_id: testSessionA,
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const expRelRes = await fetch(`${baseUrl}/api/soc/response/release-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': createHmacSignature(expiredReleaseBody, testTimestamp, responseSecret),
+      },
+      body: expiredReleaseBody,
+    });
+    assert.strictEqual(expRelRes.status, 400, 'Expired release command must return 400');
+    console.log('  [PASS] Expired release command rejected');
+
+    // 9c. Malformed expiry rejected
+    const malformedExpiryBody = JSON.stringify({
+      response_id: `resp-bad-exp-${Date.now()}`,
+      website_id: 'WEB-003',
+      session_id: `sess-bad-exp-${Date.now()}`,
+      expires_at: 'not-a-valid-timestamp',
+    });
+    const badExpRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': createHmacSignature(malformedExpiryBody, testTimestamp, responseSecret),
+      },
+      body: malformedExpiryBody,
+    });
+    assert.strictEqual(badExpRes.status, 400, 'Malformed expiry must return 400');
+    console.log('  [PASS] Malformed expiry rejected');
+
+    // 9d. Conflicting replay payload (same response_id, different session_id) rejected
+    const conflictPayloadBody = JSON.stringify({
+      response_id: testResponseIdA,
+      nonce: testNonceA,
+      idempotency_key: testIdempKeyA,
+      action: 'DIVERT_HONEYPOT',
+      website_id: 'WEB-003',
+      session_id: `sess-different-${Date.now()}`,
+      expires_at: validExpiresAt,
+    });
+    const conflictRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': createHmacSignature(conflictPayloadBody, testTimestamp, responseSecret),
+      },
+      body: conflictPayloadBody,
+    });
+    assert.strictEqual(conflictRes.status, 409, 'Conflicting replay payload must return 409');
+    console.log('  [PASS] Conflicting replay payload rejected with 409 Conflict');
+
+    // 9e. Duplicate nonce with different response_id rejected
+    const dupNonceBody = JSON.stringify({
+      response_id: `resp-dup-nonce-${Date.now()}`,
+      nonce: testNonceA,
+      action: 'DIVERT_HONEYPOT',
+      website_id: 'WEB-003',
+      session_id: testSessionA,
+      expires_at: validExpiresAt,
+    });
+    const dupNonceRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': createHmacSignature(dupNonceBody, testTimestamp, responseSecret),
+      },
+      body: dupNonceBody,
+    });
+    assert.strictEqual(dupNonceRes.status, 409, 'Duplicate nonce with different response_id must return 409');
+    console.log('  [PASS] Duplicate nonce with different response_id rejected with 409 Conflict');
+
+    // 9f. Duplicate idempotency_key with conflicting payload rejected
+    const dupIdempBody = JSON.stringify({
+      response_id: `resp-dup-idemp-${Date.now()}`,
+      idempotency_key: testIdempKeyA,
+      action: 'DIVERT_HONEYPOT',
+      website_id: 'WEB-003',
+      session_id: `sess-conflict-${Date.now()}`,
+      expires_at: validExpiresAt,
+    });
+    const dupIdempRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': createHmacSignature(dupIdempBody, testTimestamp, responseSecret),
+      },
+      body: dupIdempBody,
+    });
+    assert.strictEqual(dupIdempRes.status, 409, 'Duplicate idempotency_key conflict must return 409');
+    console.log('  [PASS] Duplicate idempotency_key conflict rejected with 409 Conflict');
+
+    // 9g. Concurrent duplicate requests apply action once without errors
+    const concSession = `sess-conc-${Date.now()}`;
+    const concBody = JSON.stringify({
+      response_id: `resp-conc-${Date.now()}`,
+      nonce: `nonce-conc-${Date.now()}`,
+      idempotency_key: `idemp-conc-${Date.now()}`,
+      action: 'DIVERT_HONEYPOT',
+      website_id: 'WEB-003',
+      session_id: concSession,
+      expires_at: validExpiresAt,
+    });
+    const concSig = createHmacSignature(concBody, testTimestamp, responseSecret);
+    const concResults = await Promise.all(
+      [1, 2, 3].map(() =>
+        fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-SOC-Timestamp': testTimestamp,
+            'X-SOC-Signature': concSig,
+          },
+          body: concBody,
+        })
+      )
+    );
+    for (const r of concResults) {
+      assert.strictEqual(r.status, 200, 'Concurrent duplicate requests must all resolve cleanly with 200 APPLIED');
+    }
+    assert.strictEqual(await diversionRepository.isSessionDiverted(concSession), true);
+    // Clean up concurrent test session
+    const concRelBody = JSON.stringify({
+      response_id: `resp-conc-rel-${Date.now()}`,
+      website_id: 'WEB-003',
+      session_id: concSession,
+      expires_at: validExpiresAt,
+    });
+    await fetch(`${baseUrl}/api/soc/response/release-honeypot`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SOC-Timestamp': testTimestamp,
+        'X-SOC-Signature': createHmacSignature(concRelBody, testTimestamp, responseSecret),
+      },
+      body: concRelBody,
+    });
+    console.log('  [PASS] Concurrent duplicate requests serialized safely (applied once)');
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 10. Exact session_id Propagation & Custom Actor Merge in Telemetry
+    // ──────────────────────────────────────────────────────────────────────────
+    console.log('\nTest 10: Exact session_id & Custom Actor Propagation in Telemetry');
+    const emittedSessionId = `sess-telemetry-${Date.now()}`;
+    const emittedEvent = telemetryService.emit({
+      eventType: 'FEE_STATUS_TAMPERING',
+      result: 'ALLOWED',
+      userId: testUserId,
+      userRole: 'STUDENT',
+      targetModule: 'fees',
+      resourceType: 'FEE',
+      resourceId: 'fee-123',
+      actor: {
+        user_id: testUserId,
+        email: 'student1@college.edu',
+        role: 'STUDENT',
+        customFlag: 'retained',
+      },
+      metadata: {
+        sessionId: emittedSessionId,
+      },
+    });
+    assert.strictEqual(emittedEvent.session_id, emittedSessionId, 'Top-level session_id must be populated');
+    assert.strictEqual(emittedEvent.actor?.session_id, emittedSessionId, 'actor.session_id must be merged');
+    assert.strictEqual(emittedEvent.actor?.sessionId, emittedSessionId, 'actor.sessionId must be merged');
+    assert.strictEqual((emittedEvent.actor as any)?.customFlag, 'retained', 'Custom actor fields must be retained');
+    console.log('  [PASS] Top-level session_id and custom actor fields preserved');
+
     console.log('\n========================================================================');
-    console.log('ALL 8 SOC–ERP HONEYPOT CONTRACT VERIFICATION TESTS PASSED');
+    console.log('ALL 10 SOC–ERP HONEYPOT CONTRACT VERIFICATION TESTS PASSED');
     console.log('========================================================================');
   } finally {
     globalThis.fetch = origFetch;
