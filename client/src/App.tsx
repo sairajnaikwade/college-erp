@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppRouter } from './routes/AppRouter';
 import { DemoModeBanner } from './components';
-import { StagingUnlockModal } from './components/StagingUnlockModal';
 import { registerSpaNavigator } from './services/api';
 
 export const App: React.FC = () => {
@@ -16,7 +15,6 @@ export const App: React.FC = () => {
   return (
     <AuthProvider>
       <DemoModeBanner />
-      <StagingUnlockModal />
       <AppRouter />
     </AuthProvider>
   );
