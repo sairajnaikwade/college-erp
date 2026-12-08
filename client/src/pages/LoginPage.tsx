@@ -83,6 +83,10 @@ export function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setStagingKeySuccess(false);
+    if (manualStagingKey.trim()) {
+      setStagingAccessKey(manualStagingKey.trim());
+    }
     setSubmitting(true);
 
     try {
