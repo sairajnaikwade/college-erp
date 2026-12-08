@@ -8,6 +8,7 @@ export interface SocEventPayload {
   event_id: string;
   source?: string;
   user_id: string;
+  session_id?: string;
   role?: string;
   event_type: string;
   target_module?: string;
@@ -30,6 +31,9 @@ export interface SocEventPayload {
     user_id: string;
     email: string;
     role: string;
+    session_id?: string;
+    sessionId?: string;
+    [key: string]: unknown;
   };
   target?: {
     user_id?: string;
@@ -176,6 +180,7 @@ export class SocCopilotService {
         event_id: event.event_id,
         source: event.source || 'COLLEGE_ERP',
         user_id: event.user_id || 'anonymous',
+        ...(event.session_id ? { session_id: event.session_id } : {}),
         role: event.role,
         event_type: event.event_type,
         ...(event.target_module ? { target_module: event.target_module } : {}),

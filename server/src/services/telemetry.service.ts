@@ -43,6 +43,9 @@ export interface EmitEventParams {
     user_id: string;
     email: string;
     role: string;
+    session_id?: string;
+    sessionId?: string;
+    [key: string]: unknown;
   };
   target?: {
     user_id?: string;
@@ -108,16 +111,31 @@ class TelemetryService {
     const method = req ? req.method : 'INTERNAL';
 
     const reqUser = (req as Request & { user?: { email?: string; id?: string; role?: string; sessionId?: string } })?.user;
-    const reqSessionId = (req as any)?.sessionId || reqUser?.sessionId || (metadata as any)?.sessionId || (metadata as any)?.session_id;
+    const reqSessionId =
+      (req as any)?.sessionId ||
+      reqUser?.sessionId ||
+      (metadata as any)?.sessionId ||
+      (metadata as any)?.session_id ||
+      actor?.session_id ||
+      actor?.sessionId;
     const resolvedEmail = userEmail || reqUser?.email || (userId.includes('@') ? userId : 'demo.student@college.edu');
 
-    const defaultActor = actor || {
-      user_id: userId,
-      email: resolvedEmail,
-      role: userRole,
-      session_id: reqSessionId,
-      sessionId: reqSessionId,
-    };
+    const defaultActor = actor
+      ? {
+          ...actor,
+          ...(reqSessionId
+            ? {
+                session_id: actor.session_id || reqSessionId,
+                sessionId: actor.sessionId || reqSessionId,
+              }
+            : {}),
+        }
+      : {
+          user_id: userId,
+          email: resolvedEmail,
+          role: userRole,
+          ...(reqSessionId ? { session_id: reqSessionId, sessionId: reqSessionId } : {}),
+        };
 
     const defaultSecurity = {
       result,
@@ -130,6 +148,7 @@ class TelemetryService {
       event_id: uuidv4(),
       source: 'COLLEGE_ERP',
       user_id: userId,
+      ...(reqSessionId ? { session_id: reqSessionId } : {}),
       role: userRole,
       event_type: eventType,
       target_module: targetModule,

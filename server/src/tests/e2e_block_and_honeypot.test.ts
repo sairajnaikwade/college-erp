@@ -427,6 +427,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
       incident_id: 'INC-E2E-HONEYPOT-01',
       action: 'DIVERT_HONEYPOT',
       reason: 'Unauthorized grade tampering detected',
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
 
     const divertSig = createHmacSignature(divertBody, divertTimestamp, responseSecret);
@@ -498,6 +499,7 @@ async function runE2EBlockAndHoneypotVerification(): Promise<void> {
       session_id: attackerSessionId,
       action: 'RELEASE_HONEYPOT',
       reason: 'Analyst cleared session',
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
 
     const releaseSig = createHmacSignature(releaseBody, releaseTimestamp, responseSecret);

@@ -1,3 +1,4 @@
+import { PoolClient } from 'pg';
 import { getPool } from '../config/database';
 import { AccountBlockRow } from './ip-blocklist.repository';
 
@@ -13,6 +14,11 @@ export interface SocResponseAuditRow {
   status: 'SUCCESS' | 'FAILED';
   failure_reason: string | null;
   request_timestamp: Date | null;
+  nonce?: string | null;
+  idempotency_key?: string | null;
+  session_id?: string | null;
+  payload_hash?: string | null;
+  expires_at?: Date | null;
   processed_at: Date;
   created_at: Date;
 }
@@ -55,6 +61,41 @@ export class SocResponseRepository {
     `;
     const res = await pool.query<SocResponseAuditRow>(query, [responseId.trim()]);
     return res.rows[0] || null;
+  }
+
+  /**
+   * Finds any existing audit entries matching response_id, nonce, or idempotency_key.
+   */
+  public async findMatchingAudits(
+    identifiers: { responseId?: string; nonce?: string; idempotencyKey?: string },
+    client?: PoolClient
+  ): Promise<SocResponseAuditRow[]> {
+    const runner = client || getPool();
+    const conditions: string[] = [];
+    const params: string[] = [];
+
+    if (identifiers.responseId) {
+      params.push(identifiers.responseId.trim());
+      conditions.push(`response_id = $${params.length}`);
+    }
+    if (identifiers.nonce) {
+      params.push(identifiers.nonce.trim());
+      conditions.push(`nonce = $${params.length}`);
+    }
+    if (identifiers.idempotencyKey) {
+      params.push(identifiers.idempotencyKey.trim());
+      conditions.push(`idempotency_key = $${params.length}`);
+    }
+
+    if (conditions.length === 0) return [];
+
+    const query = `
+      SELECT *
+      FROM soc_response_audit
+      WHERE ${conditions.join(' OR ')};
+    `;
+    const res = await runner.query<SocResponseAuditRow>(query, params);
+    return res.rows;
   }
 
   /**

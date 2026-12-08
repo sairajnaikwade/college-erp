@@ -102,6 +102,7 @@ async function runHoneypotPersistenceAndReliabilityTests(): Promise<void> {
       user_id: studentUser.id,
       incident_id: 'INC-HP-PERSIST-01',
       reason: 'Automated persistence test',
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
     const divertRes = await fetch(`${baseUrl}/api/soc/response/divert-honeypot`, {
       method: 'POST',
@@ -225,6 +226,7 @@ async function runHoneypotPersistenceAndReliabilityTests(): Promise<void> {
       action: 'RELEASE_HONEYPOT',
       session_id: sessionA,
       incident_id: 'INC-HP-PERSIST-01',
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
     const relRes = await fetch(`${baseUrl}/api/soc/response/release-honeypot`, {
       method: 'POST',
@@ -258,6 +260,7 @@ async function runHoneypotPersistenceAndReliabilityTests(): Promise<void> {
       website_id: 'WEB-003',
       action: 'RELEASE_HONEYPOT',
       session_id: `sess-never-diverted-${Date.now()}`,
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
     });
     const rel404Res = await fetch(`${baseUrl}/api/soc/response/release-honeypot`, {
       method: 'POST',

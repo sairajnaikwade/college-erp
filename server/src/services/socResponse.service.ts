@@ -1,7 +1,9 @@
+import crypto from 'crypto';
+import { PoolClient } from 'pg';
 import { getPool } from '../config/database';
 import { userRepository, UserRow } from '../repositories/user.repository';
 import { sessionRepository } from '../repositories/session.repository';
-import { socResponseRepository } from '../repositories/soc-response.repository';
+import { socResponseRepository, SocResponseAuditRow } from '../repositories/soc-response.repository';
 import { diversionRepository } from '../repositories/diversion.repository';
 import { env } from '../config/environment';
 import { logger } from '../utils/logger';
@@ -48,6 +50,11 @@ export interface SocDivertSessionDTO {
   reason?: string;
   severity?: string;
   issued_at?: string;
+  expires_at?: string;
+  expiresAt?: string;
+  nonce?: string;
+  idempotency_key?: string;
+  idempotencyKey?: string;
 }
 
 export interface SocReleaseSessionDTO {
@@ -69,6 +76,11 @@ export interface SocReleaseSessionDTO {
   session_token?: string;
   reason?: string;
   issued_at?: string;
+  expires_at?: string;
+  expiresAt?: string;
+  nonce?: string;
+  idempotency_key?: string;
+  idempotencyKey?: string;
 }
 
 export interface SocActionSuccessResponse {
@@ -721,6 +733,126 @@ export class SocResponseService {
     }
   }
 
+  private parseCommandExpiry(
+    rawExpiry: unknown
+  ): { valid: true; date: Date } | { valid: false; message: string } {
+    if (typeof rawExpiry !== 'string' || !rawExpiry.trim()) {
+      return {
+        valid: false,
+        message: 'Missing required field: expires_at',
+      };
+    }
+
+    const trimmed = rawExpiry.trim();
+    const parsedMs = /^\d+(\.\d+)?$/.test(trimmed)
+      ? (() => {
+          const n = parseFloat(trimmed);
+          return n < 1e11 ? Math.floor(n * 1000) : Math.floor(n);
+        })()
+      : Date.parse(trimmed);
+
+    if (Number.isNaN(parsedMs)) {
+      return {
+        valid: false,
+        message: 'Invalid expires_at timestamp format',
+      };
+    }
+
+    if (Date.now() > parsedMs) {
+      return {
+        valid: false,
+        message: `Command expired at ${new Date(parsedMs).toISOString()}`,
+      };
+    }
+
+    return { valid: true, date: new Date(parsedMs) };
+  }
+
+  private computeCommandPayloadHash(parts: {
+    action: string;
+    websiteId: string;
+    sessionId: string;
+    userId: string;
+    incidentId: string;
+  }): string {
+    return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  }
+
+  private async acquireCommandLocks(
+    client: PoolClient,
+    identifiers: { responseId: string; nonce?: string; idempotencyKey?: string }
+  ): Promise<void> {
+    const keys = [
+      `response:${identifiers.responseId}`,
+      ...(identifiers.nonce ? [`nonce:${identifiers.nonce}`] : []),
+      ...(identifiers.idempotencyKey ? [`idemp:${identifiers.idempotencyKey}`] : []),
+    ].sort();
+
+    for (const key of keys) {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1));`, [key]);
+    }
+  }
+
+  private async evaluateCommandReplay(
+    client: PoolClient,
+    params: {
+      responseId: string;
+      nonce?: string;
+      idempotencyKey?: string;
+      action: string;
+      sessionId: string;
+      payloadHash: string;
+    }
+  ): Promise<
+    | { kind: 'NEW' }
+    | { kind: 'IDEMPOTENT'; audit: SocResponseAuditRow }
+    | { kind: 'CONFLICT'; message: string }
+  > {
+    const matches = await socResponseRepository.findMatchingAudits(
+      {
+        responseId: params.responseId,
+        nonce: params.nonce,
+        idempotencyKey: params.idempotencyKey,
+      },
+      client
+    );
+
+    if (matches.length === 0) {
+      return { kind: 'NEW' };
+    }
+
+    if (matches.length > 1) {
+      return {
+        kind: 'CONFLICT',
+        message: 'Replay error: identifiers conflict across previously processed commands.',
+      };
+    }
+
+    const existing = matches[0];
+    const sameIdentifiers =
+      existing.response_id === params.responseId &&
+      (!params.nonce || !existing.nonce || existing.nonce === params.nonce) &&
+      (!params.idempotencyKey ||
+        !existing.idempotency_key ||
+        existing.idempotency_key === params.idempotencyKey);
+
+    const samePayload =
+      existing.status === 'SUCCESS' &&
+      existing.action === params.action &&
+      (!existing.session_id || existing.session_id === params.sessionId) &&
+      (!existing.payload_hash || existing.payload_hash === params.payloadHash);
+
+    if (sameIdentifiers && samePayload) {
+      return { kind: 'IDEMPOTENT', audit: existing };
+    }
+
+    return {
+      kind: 'CONFLICT',
+      message:
+        'Replay error: response_id, nonce, or idempotency_key has already been used with a different payload.',
+    };
+  }
+
   /**
    * Securely diverts an exact browser session to the Honeypot Decoy Portal upon SOC CoPilot incident command.
    * Target: WEB-003 only.
@@ -735,6 +867,8 @@ export class SocResponseService {
     const reason = dto.reason || 'Incident investigation diversion policy triggered';
     const severity = dto.severity || 'HIGH';
     const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
+    const nonce = (dto.nonce || '').trim() || undefined;
+    const idempotencyKey = (dto.idempotency_key || dto.idempotencyKey || '').trim() || undefined;
 
     // 1. Validate required fields
     if (!responseId || !websiteId || !sessionId) {
@@ -757,22 +891,25 @@ export class SocResponseService {
       };
     }
 
-    // 3. Idempotency check: if this responseId was already processed
-    const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
-    if (existingAudit && existingAudit.status === 'SUCCESS') {
-      logger.info(`[SOC-RESPONSE] Replay detected for response_id ${responseId}: returning idempotent success`);
+    // 3. Validate command expiry (reject missing, malformed, or expired expires_at)
+    const expiryCheck = this.parseCommandExpiry(dto.expires_at ?? dto.expiresAt);
+    if (!expiryCheck.valid) {
+      logger.warn(`[SOC-RESPONSE] Rejected diversion command ${responseId}: ${expiryCheck.message}`);
       return {
-        success: true,
+        success: false,
         response_id: responseId,
-        action: action,
-        status: 'APPLIED',
-        session_id: sessionId,
-        user_id: existingAudit.user_id || userId,
-        incident_id: incidentId,
-        applied_at: existingAudit.processed_at.toISOString(),
-        message: 'Session diversion already applied (idempotent)',
+        status: 'FAILED',
+        message: expiryCheck.message,
       };
     }
+
+    const payloadHash = this.computeCommandPayloadHash({
+      action,
+      websiteId,
+      sessionId,
+      userId,
+      incidentId,
+    });
 
     // 4. Resolve internal user_id if possible
     let resolvedUserId: string | null = null;
@@ -784,12 +921,49 @@ export class SocResponseService {
       if (user) resolvedUserId = user.id;
     }
 
-    // 5. Execute exact-session diversion inside atomic transaction
+    // 5. Execute exact-session diversion with atomic advisory-locked replay protection
     const pool = getPool();
     const client = await pool.connect();
 
     try {
       await client.query('BEGIN');
+      await this.acquireCommandLocks(client, { responseId, nonce, idempotencyKey });
+
+      const replayCheck = await this.evaluateCommandReplay(client, {
+        responseId,
+        nonce,
+        idempotencyKey,
+        action,
+        sessionId,
+        payloadHash,
+      });
+
+      if (replayCheck.kind === 'CONFLICT') {
+        await client.query('ROLLBACK');
+        logger.warn(`[SOC-RESPONSE] ${replayCheck.message} (response_id: ${responseId})`);
+        return {
+          success: false,
+          response_id: responseId,
+          status: 'FAILED',
+          message: replayCheck.message,
+        };
+      }
+
+      if (replayCheck.kind === 'IDEMPOTENT') {
+        await client.query('COMMIT');
+        logger.info(`[SOC-RESPONSE] Replay detected for response_id ${responseId}: returning idempotent success`);
+        return {
+          success: true,
+          response_id: replayCheck.audit.response_id,
+          action: action,
+          status: 'APPLIED',
+          session_id: sessionId,
+          user_id: replayCheck.audit.user_id || userId,
+          incident_id: incidentId,
+          applied_at: replayCheck.audit.processed_at.toISOString(),
+          message: 'Session diversion already applied (idempotent)',
+        };
+      }
 
       const diversion = await diversionRepository.divertSession(
         {
@@ -816,11 +990,14 @@ export class SocResponseService {
           severity,
           status,
           request_timestamp,
+          nonce,
+          idempotency_key,
+          session_id,
+          payload_hash,
+          expires_at,
           processed_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'SUCCESS', $8, NOW())
-        ON CONFLICT (response_id) DO UPDATE
-          SET status = 'SUCCESS', processed_at = NOW();`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'SUCCESS', $8, $9, $10, $11, $12, $13, NOW());`,
         [
           responseId,
           websiteId,
@@ -830,6 +1007,11 @@ export class SocResponseService {
           reason,
           severity,
           issuedAt,
+          nonce || null,
+          idempotencyKey || null,
+          sessionId,
+          payloadHash,
+          expiryCheck.date,
         ]
       );
 
@@ -895,8 +1077,11 @@ export class SocResponseService {
     const websiteId = (dto.website_id || dto.websiteId || '').trim();
     const sessionId = (dto.session_id || dto.sessionId || dto.session_token || '').trim();
     const incidentId = (dto.incident_id || dto.incidentId || dto.source_incident_id || '').trim();
+    const userId = (dto.user_id || dto.userId || dto.external_user_id || '').trim();
     const action = (dto.action || dto.command || 'RELEASE_HONEYPOT').trim();
     const issuedAt = dto.issued_at ? new Date(dto.issued_at) : new Date();
+    const nonce = (dto.nonce || '').trim() || undefined;
+    const idempotencyKey = (dto.idempotency_key || dto.idempotencyKey || '').trim() || undefined;
 
     // 1. Validate required fields
     if (!responseId || !websiteId || !sessionId) {
@@ -919,37 +1104,78 @@ export class SocResponseService {
       };
     }
 
-    // 3. Idempotency check
-    const existingAudit = await socResponseRepository.findAuditByResponseId(responseId);
-    if (existingAudit && existingAudit.status === 'SUCCESS') {
-      return {
-        success: true,
-        response_id: responseId,
-        action: action,
-        status: 'APPLIED',
-        session_id: sessionId,
-        released_at: existingAudit.processed_at.toISOString(),
-        message: 'Session release already applied (idempotent)',
-      };
-    }
-
-    // 4. Check if session is currently diverted
-    const isCurrentlyDiverted = await diversionRepository.isSessionDiverted(sessionId);
-    if (!isCurrentlyDiverted) {
+    // 3. Validate command expiry (reject missing, malformed, or expired expires_at)
+    const expiryCheck = this.parseCommandExpiry(dto.expires_at ?? dto.expiresAt);
+    if (!expiryCheck.valid) {
+      logger.warn(`[SOC-RESPONSE] Rejected release command ${responseId}: ${expiryCheck.message}`);
       return {
         success: false,
         response_id: responseId,
         status: 'FAILED',
-        message: `Session '${sessionId}' is not currently diverted.`,
+        message: expiryCheck.message,
       };
     }
 
-    // 5. Execute release inside atomic transaction
+    const payloadHash = this.computeCommandPayloadHash({
+      action,
+      websiteId,
+      sessionId,
+      userId,
+      incidentId,
+    });
+
+    // 4. Execute release inside atomic advisory-locked transaction
     const pool = getPool();
     const client = await pool.connect();
 
     try {
       await client.query('BEGIN');
+      await this.acquireCommandLocks(client, { responseId, nonce, idempotencyKey });
+
+      const replayCheck = await this.evaluateCommandReplay(client, {
+        responseId,
+        nonce,
+        idempotencyKey,
+        action,
+        sessionId,
+        payloadHash,
+      });
+
+      if (replayCheck.kind === 'CONFLICT') {
+        await client.query('ROLLBACK');
+        logger.warn(`[SOC-RESPONSE] ${replayCheck.message} (response_id: ${responseId})`);
+        return {
+          success: false,
+          response_id: responseId,
+          status: 'FAILED',
+          message: replayCheck.message,
+        };
+      }
+
+      if (replayCheck.kind === 'IDEMPOTENT') {
+        await client.query('COMMIT');
+        return {
+          success: true,
+          response_id: replayCheck.audit.response_id,
+          action: action,
+          status: 'APPLIED',
+          session_id: sessionId,
+          released_at: replayCheck.audit.processed_at.toISOString(),
+          message: 'Session release already applied (idempotent)',
+        };
+      }
+
+      // Check if session is currently diverted
+      const isCurrentlyDiverted = await diversionRepository.isSessionDiverted(sessionId);
+      if (!isCurrentlyDiverted) {
+        await client.query('ROLLBACK');
+        return {
+          success: false,
+          response_id: responseId,
+          status: 'FAILED',
+          message: `Session '${sessionId}' is not currently diverted.`,
+        };
+      }
 
       const released = await diversionRepository.releaseSession(
         {
@@ -972,11 +1198,14 @@ export class SocResponseService {
           reason,
           status,
           request_timestamp,
+          nonce,
+          idempotency_key,
+          session_id,
+          payload_hash,
+          expires_at,
           processed_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'SUCCESS', $7, NOW())
-        ON CONFLICT (response_id) DO UPDATE
-          SET status = 'SUCCESS', processed_at = NOW();`,
+        VALUES ($1, $2, $3, $4, $5, $6, 'SUCCESS', $7, $8, $9, $10, $11, $12, NOW());`,
         [
           responseId,
           websiteId,
@@ -985,6 +1214,11 @@ export class SocResponseService {
           released?.user_id || null,
           dto.reason || 'SOC Analyst released diverted session',
           issuedAt,
+          nonce || null,
+          idempotencyKey || null,
+          sessionId,
+          payloadHash,
+          expiryCheck.date,
         ]
       );
 
