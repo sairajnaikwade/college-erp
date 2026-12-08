@@ -1,8 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import apiClient, {
   isSessionDivertedStorage,
+  isStagingGatewayError,
   navigateSafely,
+  registerStagingLockListener,
   setSessionDivertedStorage,
+  setStagingAccessKey,
 } from '../services/api';
 import type { User, UserRole, ApiResponse, LoginResponseData } from '../types';
 
@@ -11,9 +14,11 @@ interface AuthContextType {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  stagingGatewayLocked: boolean;
   login: (identifier: string, password: string, role?: UserRole) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  unlockStagingGateway: (key: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -36,6 +41,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [stagingGatewayLocked, setStagingGatewayLocked] = useState<boolean>(false);
+
+  useEffect(() => {
+    return registerStagingLockListener(() => {
+      setStagingGatewayLocked(true);
+    });
+  }, []);
 
   // Helper to enrich user profile with role-scoped endpoints (/api/students/me or /api/staff/me)
   const enrichProfile = async (baseUser: User): Promise<User> => {
@@ -75,6 +87,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const response = await apiClient.get<ApiResponse<User & { isDiverted?: boolean }>>('/auth/me');
       if (response.data && response.data.data) {
+        setStagingGatewayLocked(false);
         if (response.data.data.isDiverted) {
           // Diverted sessions must skip normal student/staff profile calls (which return 403)
           setSessionDivertedStorage(true);
@@ -91,8 +104,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(enriched);
         sessionStorage.setItem('erp_user', JSON.stringify(enriched));
       }
-    } catch (_error) {
-      // Invalid token or session expired
+    } catch (error) {
+      if (isStagingGatewayError(error)) {
+        // Staging gateway key was lost (e.g. full-page reload) — preserve authenticated session
+        setStagingGatewayLocked(true);
+        const savedUser = sessionStorage.getItem('erp_user');
+        if (savedUser && !user) {
+          try {
+            setUser(JSON.parse(savedUser) as User);
+          } catch {
+            // Keep existing user state if parse fails
+          }
+        }
+        return;
+      }
+
+      // Genuine authentication failure (401, ACCOUNT_BLOCKED, or invalid session)
+      setStagingGatewayLocked(false);
       setUser(null);
       setToken(null);
       sessionStorage.removeItem('erp_token');
@@ -100,6 +128,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSessionDivertedStorage(false);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const unlockStagingGateway = async (key: string) => {
+    setStagingAccessKey(key);
+    const response = await apiClient.get<ApiResponse<User & { isDiverted?: boolean }>>('/auth/me');
+    if (response.data && response.data.data) {
+      setStagingGatewayLocked(false);
+      if (response.data.data.isDiverted) {
+        setSessionDivertedStorage(true);
+        setUser(response.data.data);
+        sessionStorage.setItem('erp_user', JSON.stringify(response.data.data));
+        if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
+          navigateSafely('/decoy/portal');
+        }
+        return;
+      }
+      setSessionDivertedStorage(false);
+      const enriched = await enrichProfile(response.data.data);
+      setUser(enriched);
+      sessionStorage.setItem('erp_user', JSON.stringify(enriched));
     }
   };
 
@@ -134,6 +183,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } catch (err: any) {
         if (!isMounted) return;
+        if (isStagingGatewayError(err)) {
+          setStagingGatewayLocked(true);
+          return;
+        }
         const respData = err?.response?.data;
         const status = err?.response?.status;
 
@@ -228,9 +281,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         isAuthenticated: !!token && !!user,
         isLoading,
+        stagingGatewayLocked,
         login,
         logout,
         refreshUser,
+        unlockStagingGateway,
       }}
     >
       {children}

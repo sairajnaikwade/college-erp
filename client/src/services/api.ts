@@ -77,6 +77,27 @@ export function navigateSafely(to: string): void {
   }
 }
 
+type StagingLockListener = () => void;
+let registeredStagingLockListener: StagingLockListener | null = null;
+
+export function registerStagingLockListener(fn: StagingLockListener): () => void {
+  registeredStagingLockListener = fn;
+  return () => {
+    if (registeredStagingLockListener === fn) {
+      registeredStagingLockListener = null;
+    }
+  };
+}
+
+export function isStagingGatewayError(error: unknown): boolean {
+  const err = error as {
+    response?: { status?: number; data?: { message?: unknown; error?: unknown } };
+  };
+  if (err?.response?.status !== 403) return false;
+  const msg = String(err.response.data?.message || err.response.data?.error || '');
+  return msg.includes('Staging Access Restricted');
+}
+
 /**
  * Clear the in-memory staging access key.
  */
@@ -162,6 +183,14 @@ apiClient.interceptors.response.use(
         setSessionDivertedStorage(true);
         if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
           navigateSafely(data?.redirectTo || '/decoy/portal');
+        }
+        return Promise.reject(error);
+      }
+
+      // Staging Gateway Access Key missing/expired in memory (do NOT clear erp_token)
+      if (isStagingGatewayError(error)) {
+        if (registeredStagingLockListener) {
+          registeredStagingLockListener();
         }
         return Promise.reject(error);
       }
