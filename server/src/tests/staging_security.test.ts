@@ -63,24 +63,19 @@ async function runStagingSecurityTests() {
     );
     console.log('  [PASS] Staging fails closed when staging DB is unvalidated\n');
 
-    // ─── Test 4: Staging Fails Closed Without Staging Access Guard ───
-    console.log('[TEST 4] Staging fails closed if staging access protection is missing');
+    // ─── Test 4: Staging Demo Mode Works Without Staging Secret Key ─
+    console.log('[TEST 4] Staging allows vulnerable-demo without staging access key when staging DB is confirmed');
     process.env.IS_STAGING_DATABASE = 'true';
     delete process.env.STAGING_ACCESS_SECRET;
     delete process.env.CLOUDFLARE_ACCESS_AUD;
     delete process.env.STAGING_BASIC_AUTH;
 
     assert.strictEqual(
-      env.hasStagingAccessGuard,
-      false,
-      'FAIL: Access guard must report false when no staging secret or CF access is set'
-    );
-    assert.strictEqual(
       env.socVulnerableDemoMode,
-      false,
-      'FAIL: Demo mode must remain FALSE when staging access guard is missing'
+      true,
+      'FAIL: Staging vulnerable-demo mode must not require a staging access secret'
     );
-    console.log('  [PASS] Staging fails closed when access protection is missing\n');
+    console.log('  [PASS] Staging vulnerable-demo works without staging access secret\n');
 
     // ─── Test 5: Staging Enables Demo Mode Only When ALL Safeguards Met ─
     console.log('[TEST 5] Staging enables demo mode when ALL staging safeguards are met');

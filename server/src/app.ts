@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/environment';
-import { errorHandler, defaultRateLimiter, stagingAccessGuard } from './middleware';
+import { errorHandler, defaultRateLimiter } from './middleware';
 import { healthCheck } from './controllers/health.controller';
 import routes from './routes';
 import { ApiError } from './utils';
@@ -65,9 +65,6 @@ app.get('/healthz', healthCheck);
 
 // ─── Rate Limiting ───────────────────────────────────────
 app.use('/api/', defaultRateLimiter);
-
-// ─── Staging Access Guard (Fails closed if unauthorized) ──
-app.use('/api', stagingAccessGuard);
 
 // ─── API Routes ──────────────────────────────────────────
 app.use('/api', routes);

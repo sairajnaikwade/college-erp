@@ -16,6 +16,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import type { UserRole, Notice } from '../types';
 import { useAuth } from '../hooks/useAuth';
+import { useDemoMode } from '../hooks/useDemoMode';
 import { SupportModal } from './SupportModal';
 import { noticeService } from '../services/noticeService';
 
@@ -46,6 +47,7 @@ export function TopNav({
 }: TopNavProps) {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const { isDemoMode } = useDemoMode();
   const [profileOpen, setProfileOpen] = useState(false);
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
@@ -352,6 +354,41 @@ export function TopNav({
                     <Home className="w-3.5 h-3.5 text-surface-400" />
                     Dashboard
                   </Link>
+                  {isDemoMode &&
+                    (user?.email === 'student1@college.edu' ||
+                      user?.email === 'demo.student@college.edu' ||
+                      user?.email === 'staff1@college.edu') && (
+                      <>
+                        <div className="border-t border-surface-100 my-1" />
+                        <p className="px-4 py-1 text-[10px] font-bold uppercase tracking-wider text-surface-400">
+                          Demo Portals (SPA)
+                        </p>
+                        <Link
+                          to="/student1/dashboard"
+                          onClick={() => setProfileOpen(false)}
+                          className="flex items-center gap-2.5 px-4 py-1.5 text-xs font-medium text-surface-700 hover:bg-surface-50 transition-colors"
+                        >
+                          <GraduationCap className="w-3.5 h-3.5 text-primary-500" />
+                          Student1 Portal
+                        </Link>
+                        <Link
+                          to="/staff1/dashboard"
+                          onClick={() => setProfileOpen(false)}
+                          className="flex items-center gap-2.5 px-4 py-1.5 text-xs font-medium text-surface-700 hover:bg-surface-50 transition-colors"
+                        >
+                          <Activity className="w-3.5 h-3.5 text-emerald-600" />
+                          Staff1 Portal
+                        </Link>
+                        <Link
+                          to="/admin1/dashboard"
+                          onClick={() => setProfileOpen(false)}
+                          className="flex items-center gap-2.5 px-4 py-1.5 text-xs font-medium text-surface-700 hover:bg-surface-50 transition-colors"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-amber-600" />
+                          Admin1 Portal
+                        </Link>
+                      </>
+                    )}
                   <button
                     onClick={() => {
                       setProfileOpen(false);

@@ -6,7 +6,6 @@ import {
   BookOpen, Users, Monitor, ArrowRight
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
-import { setStagingAccessKey } from '../services/api';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -20,16 +19,6 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [showOrgModal, setShowOrgModal] = useState(false);
-  const [manualStagingKey, setManualStagingKey] = useState('');
-  const [stagingKeySuccess, setStagingKeySuccess] = useState(false);
-
-  const handleApplyStagingKey = () => {
-    if (manualStagingKey.trim()) {
-      setStagingAccessKey(manualStagingKey.trim());
-      setErrorMsg(null);
-      setStagingKeySuccess(true);
-    }
-  };
 
   // Login-success transition state
   const [showTransition, setShowTransition] = useState(false);
@@ -300,44 +289,9 @@ export function LoginPage() {
 
           {/* Error Message */}
           {errorMsg && (
-            <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 flex flex-col gap-2.5 text-red-700 text-xs animate-[shake_0.3s_ease-in-out]">
-              <div className="flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 flex-shrink-0 text-red-500 mt-0.5" />
-                <div className="flex-1 font-semibold">{errorMsg}</div>
-              </div>
-              {errorMsg.includes('Staging Access Restricted') && (
-                <div className="mt-1 pt-2.5 border-t border-red-200/80">
-                  <p className="text-[11px] text-surface-600 mb-2 font-normal">
-                    This staging environment requires a gateway access key. Enter it below to unlock:
-                  </p>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      placeholder="Enter Staging Access Secret"
-                      value={manualStagingKey}
-                      onChange={(e) => setManualStagingKey(e.target.value)}
-                      className="flex-1 px-3 py-1.5 bg-white border border-surface-300 rounded-lg text-xs font-mono text-surface-900 focus:outline-none focus:ring-1 focus:ring-primary-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleApplyStagingKey}
-                      className="px-3 py-1.5 bg-primary-600 text-white font-bold rounded-lg text-xs hover:bg-primary-700 transition-colors cursor-pointer"
-                    >
-                      Apply Key
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Staging Key Success Confirmation */}
-          {stagingKeySuccess && (
-            <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-emerald-800 text-xs">
-              <ShieldCheck className="w-4 h-4 flex-shrink-0 text-emerald-600" />
-              <div className="flex-1 font-medium">
-                Staging Access Key applied successfully! Please click <strong>Sign In</strong> to proceed.
-              </div>
+            <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-red-700 text-xs animate-[shake_0.3s_ease-in-out]">
+              <AlertCircle className="w-4 h-4 flex-shrink-0 text-red-500 mt-0.5" />
+              <div className="flex-1 font-semibold">{errorMsg}</div>
             </div>
           )}
 

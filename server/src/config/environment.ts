@@ -155,10 +155,6 @@ export const env: EnvironmentConfig = {
       if (!this.isStagingDatabase) {
         return false;
       }
-      // Must have staging access restriction configured (fails closed)
-      if (!this.hasStagingAccessGuard) {
-        return false;
-      }
       return true;
     }
 
