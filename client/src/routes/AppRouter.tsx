@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { useAuth } from '../hooks/useAuth';
 import { useDemoMode } from '../hooks/useDemoMode';
+import { isSessionDivertedStorage } from '../services/api';
 import type { UserRole } from '../types';
 
 const isDesignatedDemoStudentUser = (user: { role?: UserRole; email?: string; username?: string } | null): boolean => {
@@ -96,9 +97,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   }
 
   // Exact-Session Honeypot diversion: If session is flagged diverted, enforce decoy portal
-  const isDiverted =
-    typeof window !== 'undefined' &&
-    sessionStorage.getItem('erp_session_diverted') === 'true';
+  const isDiverted = isSessionDivertedStorage();
 
   if (isDiverted && !isDecoyRoute) {
     return <Navigate to="/decoy/portal" replace />;

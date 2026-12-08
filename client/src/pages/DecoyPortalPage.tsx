@@ -13,7 +13,7 @@ import {
   X,
   ChevronRight,
 } from 'lucide-react';
-import api from '../services/api';
+import api, { navigateSafely, setSessionDivertedStorage } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 
 type DecoyTab = 'students' | 'attendance' | 'marks' | 'fees' | 'documents' | 'reports';
@@ -167,11 +167,11 @@ export const DecoyPortalPage: React.FC = () => {
       try {
         const res = await api.get('/decoy/session-status');
         if (res.data && res.data.diverted === false) {
-          sessionStorage.removeItem('erp_session_diverted');
+          setSessionDivertedStorage(false);
           showToast('Session released by Security Operations. Redirecting to live portal...');
           const targetRole = (user?.role || 'student').toLowerCase();
           setTimeout(() => {
-            window.location.replace(`/${targetRole}/dashboard`);
+            navigateSafely(`/${targetRole}/dashboard`);
           }, 1500);
         }
       } catch {

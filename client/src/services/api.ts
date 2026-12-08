@@ -32,6 +32,51 @@ export function setStagingAccessKey(key: string): void {
   }
 }
 
+export const DIVERSION_STORAGE_KEY = 'erp_session_diverted';
+
+export function isSessionDivertedStorage(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return sessionStorage.getItem(DIVERSION_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setSessionDivertedStorage(diverted: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem('erp_honeypot_diverted');
+    if (diverted) {
+      sessionStorage.setItem(DIVERSION_STORAGE_KEY, 'true');
+    } else {
+      sessionStorage.removeItem(DIVERSION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+type SpaNavigateFn = (to: string, options?: { replace?: boolean }) => void;
+let registeredSpaNavigate: SpaNavigateFn | null = null;
+
+export function registerSpaNavigator(fn: SpaNavigateFn): () => void {
+  registeredSpaNavigate = fn;
+  return () => {
+    if (registeredSpaNavigate === fn) {
+      registeredSpaNavigate = null;
+    }
+  };
+}
+
+export function navigateSafely(to: string): void {
+  if (registeredSpaNavigate) {
+    registeredSpaNavigate(to, { replace: true });
+  } else if (typeof window !== 'undefined') {
+    window.location.replace(to);
+  }
+}
+
 /**
  * Clear the in-memory staging access key.
  */
@@ -101,11 +146,9 @@ apiClient.interceptors.response.use(
   (response: AxiosResponse) => {
     // Exact-session Honeypot diversion check on successful response payloads
     if (response.data && response.data.diverted === true) {
-      try {
-        sessionStorage.setItem('erp_session_diverted', 'true');
-      } catch (_e) {}
+      setSessionDivertedStorage(true);
       if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
-        window.location.href = response.data.redirectTo || '/decoy/portal';
+        navigateSafely(response.data.redirectTo || '/decoy/portal');
       }
     }
     return response;
@@ -116,11 +159,9 @@ apiClient.interceptors.response.use(
 
       // Exact-session Honeypot diversion interceptor on 403 Forbidden
       if (status === 403 && (data?.diverted === true || data?.redirectTo === '/decoy/portal')) {
-        try {
-          sessionStorage.setItem('erp_session_diverted', 'true');
-        } catch (_e) {}
+        setSessionDivertedStorage(true);
         if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
-          window.location.href = data?.redirectTo || '/decoy/portal';
+          navigateSafely(data?.redirectTo || '/decoy/portal');
         }
         return Promise.reject(error);
       }
@@ -134,10 +175,10 @@ apiClient.interceptors.response.use(
         try {
           sessionStorage.removeItem('erp_token');
           sessionStorage.removeItem('erp_user');
-          sessionStorage.removeItem('erp_session_diverted');
+          setSessionDivertedStorage(false);
         } catch (_e) {}
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-          window.location.href = '/login?error=ACCOUNT_BLOCKED';
+          navigateSafely('/login?error=ACCOUNT_BLOCKED');
         }
         return Promise.reject(error);
       }
@@ -147,10 +188,10 @@ apiClient.interceptors.response.use(
         try {
           sessionStorage.removeItem('erp_token');
           sessionStorage.removeItem('erp_user');
-          sessionStorage.removeItem('erp_session_diverted');
+          setSessionDivertedStorage(false);
         } catch (_e) {}
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-          window.location.replace('/login?session=expired');
+          navigateSafely('/login?session=expired');
         }
       }
 

@@ -1,5 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import apiClient from '../services/api';
+import apiClient, {
+  isSessionDivertedStorage,
+  navigateSafely,
+  setSessionDivertedStorage,
+} from '../services/api';
 import type { User, UserRole, ApiResponse, LoginResponseData } from '../types';
 
 interface AuthContextType {
@@ -71,16 +75,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const response = await apiClient.get<ApiResponse<User & { isDiverted?: boolean }>>('/auth/me');
       if (response.data && response.data.data) {
+        if (response.data.data.isDiverted) {
+          // Diverted sessions must skip normal student/staff profile calls (which return 403)
+          setSessionDivertedStorage(true);
+          setUser(response.data.data);
+          sessionStorage.setItem('erp_user', JSON.stringify(response.data.data));
+          if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
+            navigateSafely('/decoy/portal');
+          }
+          return;
+        }
+
+        setSessionDivertedStorage(false);
         const enriched = await enrichProfile(response.data.data);
         setUser(enriched);
         sessionStorage.setItem('erp_user', JSON.stringify(enriched));
-
-        if (response.data.data.isDiverted) {
-          sessionStorage.setItem('erp_session_diverted', 'true');
-          if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
-            window.location.replace('/decoy/portal');
-          }
-        }
       }
     } catch (_error) {
       // Invalid token or session expired
@@ -88,6 +97,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setToken(null);
       sessionStorage.removeItem('erp_token');
       sessionStorage.removeItem('erp_user');
+      setSessionDivertedStorage(false);
     } finally {
       setIsLoading(false);
     }
@@ -109,16 +119,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!isMounted) return;
 
         if (res.data && res.data.diverted === true) {
-          sessionStorage.setItem('erp_session_diverted', 'true');
+          setSessionDivertedStorage(true);
           if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
-            window.location.replace(res.data.redirectTo || '/decoy/portal');
+            navigateSafely(res.data.redirectTo || '/decoy/portal');
           }
         } else if (res.data && res.data.diverted === false) {
-          if (sessionStorage.getItem('erp_session_diverted') === 'true') {
-            sessionStorage.removeItem('erp_session_diverted');
+          if (isSessionDivertedStorage()) {
+            setSessionDivertedStorage(false);
             if (typeof window !== 'undefined' && window.location.pathname === '/decoy/portal') {
               const currentRole = user?.role?.toLowerCase() || 'student';
-              window.location.replace(`/${currentRole}/dashboard`);
+              navigateSafely(`/${currentRole}/dashboard`);
             }
           }
         }
@@ -129,9 +139,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         // If diverted 403 returned
         if (respData?.diverted === true || respData?.redirectTo === '/decoy/portal') {
-          sessionStorage.setItem('erp_session_diverted', 'true');
+          setSessionDivertedStorage(true);
           if (typeof window !== 'undefined' && window.location.pathname !== '/decoy/portal') {
-            window.location.replace('/decoy/portal');
+            navigateSafely('/decoy/portal');
           }
         } else if (
           status === 403 &&
@@ -140,21 +150,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Account was permanently or temporarily blocked by SOC Administrator
           sessionStorage.removeItem('erp_token');
           sessionStorage.removeItem('erp_user');
-          sessionStorage.removeItem('erp_session_diverted');
+          setSessionDivertedStorage(false);
           setToken(null);
           setUser(null);
-          if (typeof window !== 'undefined') {
-            window.location.replace('/login?error=ACCOUNT_BLOCKED');
-          }
+          navigateSafely('/login?error=ACCOUNT_BLOCKED');
         } else if (status === 401) {
           // Revoked or expired session
           sessionStorage.removeItem('erp_token');
           sessionStorage.removeItem('erp_user');
-          sessionStorage.removeItem('erp_session_diverted');
+          setSessionDivertedStorage(false);
           setToken(null);
           setUser(null);
           if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-            window.location.replace('/login?session=expired');
+            navigateSafely('/login?session=expired');
           }
         }
       }
@@ -182,6 +190,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { token: receivedToken, user: receivedUser } = response.data.data;
 
       // Set token in sessionStorage and state so enrichProfile request succeeds
+      setSessionDivertedStorage(false);
       sessionStorage.setItem('erp_token', receivedToken);
       setToken(receivedToken);
 
@@ -208,6 +217,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(null);
       sessionStorage.removeItem('erp_token');
       sessionStorage.removeItem('erp_user');
+      setSessionDivertedStorage(false);
     }
   };
 
